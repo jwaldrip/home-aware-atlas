@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide: install and use Home Aware Atlas</title>
+<meta name="description" content="Install the Home Aware Atlas card, scan your home with a LiDAR iPhone or iPad, build the .haatlas file on your computer, import and review it, and decide whether Home Aware may use it.">
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/atlas.css">
+</head>
+<body>
+<header class="mast">
+  <a class="brand" href="./"><img src="assets/mark.svg" alt="" width="34" height="34"><span>Home Aware Atlas</span></a>
+  <nav aria-label="Site">
+    <a href="./">Atlas</a>
+    <a href="guide.html" aria-current="page">Guide</a>
+    <a href="https://github.com/jwaldrip/home-aware-atlas">Source</a>
+  </nav>
+</header>
+
+<main class="guide">
+  <nav aria-label="On this page" id="toc">
+    <ol>
+      <li><a href="#need">What you need</a></li>
+      <li><a href="#install">Install the card</a></li>
+      <li><a href="#card">Add it to a dashboard</a></li>
+      <li><a href="#scan">Scan the house</a></li>
+      <li><a href="#build">Build the .haatlas file</a></li>
+      <li><a href="#review">Import and review</a></li>
+      <li><a href="#use">Use it every day</a></li>
+      <li><a href="#guide">Let it guide Home Aware</a></li>
+      <li><a href="#privacy">Privacy</a></li>
+      <li><a href="#trouble">When something looks wrong</a></li>
+    </ol>
+  </nav>
+
+  <article>
+    <h1>Install and use the Atlas</h1>
+    <p>Start with the <a href="#build">synthetic example</a> or use a private scan. You can review the map and try the controls before allowing the layout to influence any automation.</p>
+
+    <h2 id="need">What you need</h2>
+    <ul>
+      <li>Home Assistant 2026.12 or later with Home Aware 0.4.0 or later and at least one Home Aware room. The integration side is set up in <a href="https://jwaldrip.github.io/home-aware/setup.html#atlas">Home Aware's Atlas setup</a>.</li>
+      <li>For your own rooms, a LiDAR iPhone or iPad running <a href="https://github.com/jwaldrip/home-aware/tree/main/atlas/ios">Home Aware Scan</a>. Build it from source in Xcode.</li>
+      <li>A computer with Python 3.14 to turn the scan into a <code>.haatlas</code> file.</li>
+      <li>An administrator account in Home Assistant. Other people see a short private notice instead of the plan.</li>
+    </ul>
+
+    <h2 id="install">Install the card</h2>
+    <h3>From the Home Assistant marketplace</h3>
+    <ol>
+      <li>Open <b>Settings, Marketplace</b>.</li>
+      <li>Add <code>https://github.com/jwaldrip/home-aware-atlas</code> as a <b>Dashboard resource</b>. It installs the release asset <code>home-aware-atlas.js</code>.</li>
+      <li>Reload the browser.</li>
+    </ol>
+    <h3>With HACS</h3>
+    <p>If you use HACS, add <code>https://github.com/jwaldrip/home-aware-atlas</code> as a custom <b>Dashboard</b> repository.</p>
+    <h3>By hand</h3>
+    <ol>
+      <li>Download <code>home-aware-atlas.js</code> from the latest release.</li>
+      <li>Copy it to <code>/config/www/home-aware-atlas.js</code>.</li>
+      <li>In <b>Settings, Dashboards, Resources</b>, add <code>/local/home-aware-atlas.js</code> as a JavaScript module.</li>
+    </ol>
+
+    <h2 id="card">Add it to a dashboard</h2>
+    <p>Add a card, search for <b>Home Aware Atlas</b>, or paste YAML. It works best wide; on a phone it stacks the plan above its panel.</p>
+    <pre>type: custom:home-aware-atlas
+title: Atlas
+layer: lights      # lights, climate, air, occupancy, openings or automation
+view: plan         # plan, dollhouse or photo
+story: 0           # which level opens first
+height: 560        # plan height in pixels, at least 420</pre>
+    <table>
+      <thead><tr><th scope="col">Option</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>title</code></td><td>Atlas</td><td>Heading on the card.</td></tr>
+        <tr><td><code>layer</code></td><td><code>lights</code></td><td>The layer shown first.</td></tr>
+        <tr><td><code>view</code></td><td><code>plan</code></td><td>Plan, dollhouse, or photo when the import has a scene.</td></tr>
+        <tr><td><code>story</code></td><td>Ground</td><td>The level shown first, as the scan numbered it.</td></tr>
+        <tr><td><code>height</code></td><td>520</td><td>Height of the drawing area in pixels.</td></tr>
+      </tbody>
+    </table>
+
+    <h2 id="scan">Scan the house</h2>
+    <p>Open Home Aware Scan and walk one room at a time, slowly, with the phone at chest height. Keep doors open while you pass through them so the scan can join rooms that really connect. Rooms scanned separately are never stitched together by guessing.</p>
+    <ol>
+      <li><b>Walk each room.</b> Follow the walls and include openings from both sides. If the scanner reports missing depth, use the photo pass before moving on.</li>
+      <li><b>Name the rooms.</b> The app keeps the room type it detected as a label and lets you type the name you use. Use the same names as your Home Assistant areas and the card matches them for you.</li>
+      <li><b>Check the doorways.</b> Fix anything marked wrong. You can add a missed passage later in the card.</li>
+      <li><b>Set north if you know it.</b> Optional. Type the bearing from a map. The app does not read the compass by itself, and the card asks you to confirm north again before the sun is used.</li>
+      <li><b>Save the scan.</b> The app writes a <code>.hascan</code> folder, or a ZIP of it, with camera frames and depth. Move it to your computer. It never goes to Home Assistant.</li>
+    </ol>
+    <figure>
+      <img src="images/plan-climate.png" alt="The plan view after import, showing rooms from a walk with their temperatures." width="1200" height="736" loading="lazy">
+      <figcaption>What a finished walk looks like in the card: the demo house on the climate layer.</figcaption>
+    </figure>
+
+    <h2 id="build">Build the .haatlas file</h2>
+    <p>On your computer, from a checkout of Home Aware, set up the converter once and build the file. Conversion runs offline.</p>
+    <pre>cd atlas/python
+python3.14 -m venv "$HOME/.venvs/home-aware-atlas"
+. "$HOME/.venvs/home-aware-atlas/bin/activate"
+python -m pip install -r requirements.txt
+
+python -m home_aware_atlas build ~/scans/home.hascan.zip ~/scans/home.haatlas
+python -m home_aware_atlas validate ~/scans/home.haatlas</pre>
+    <p>Use <code>--metadata-only</code> to leave out the photographic scene, or <code>--max-splats 100000</code> to make it smaller. The full reference lives with the converter in <a href="https://github.com/jwaldrip/home-aware/blob/main/atlas/spec/README.md">atlas/spec</a>.</p>
+    <p>No phone yet? The converter makes a synthetic scan you can try the whole path with:</p>
+    <pre>work=$(mktemp -d)
+python -m home_aware_atlas synth "$work/sample.hascan"
+python -m home_aware_atlas build "$work/sample.hascan" "$work/sample.haatlas"</pre>
+    <p class="aside">How accurate a real walk is has not been measured on real hardware yet. A scan without usable depth needs <code>--metadata-only</code>, and the photo view may need a separate depth pass. Stairs are not always detected: check them on the Connections step and add any that are missing.</p>
+    <p class="aside">The card accepts only a <code>.haatlas</code> file holding <code>atlas.json</code> and, optionally, <code>scene.splat</code>. It checks the file in your browser and refuses a raw scan before anything is sent.</p>
+
+    <h2 id="review">Import and review</h2>
+    <p>Open the card as an administrator and choose <b>Import .haatlas</b>. Replacing an existing Atlas asks first. The import arrives with guiding switched off, and opens the review.</p>
+    <h3>Rooms</h3>
+    <p>Check the proposed matches and choose an area for any room the name match missed. You can place devices in an area without a Home Aware room, but it has no decisions to show. Changing a room's area clears the previous device positions for that room.</p>
+    <h3>Connections</h3>
+    <p>Every doorway, window and stair the scan found is listed once; stairs it missed you add by hand. Pick the contact sensor that reports each door or window. A door without a sensor counts as unknown, which keeps the rooms apart. Open passages and stairs are always open unless you untick <b>Use</b>. Add any passage the scan missed between two rooms.</p>
+    <figure>
+      <img src="images/review-connections.png" alt="The connections step of a review, listing doorways with a contact sensor picker for each." width="1200" height="736" loading="lazy">
+      <figcaption>Connections: the plan shows each opening's current state while you choose sensors.</figcaption>
+    </figure>
+    <h3>Devices</h3>
+    <p>Proposed spots come from your room setup and the scan. Confirm them per room or all at once, or choose <b>Move</b> and tap the real spot on the plan. Anchor each blind to the exterior window it covers, so shading can use that window's bearing.</p>
+    <h3>North</h3>
+    <p>Check the bearing against a map and confirm it. Changing the bearing clears the confirmation.</p>
+    <h3>Save</h3>
+    <p>The summary lists anything that would stop the save. If someone else changed the Atlas while you were reviewing, the card says so and asks you to reload instead of overwriting their work.</p>
+
+    <h2 id="use">Use it every day</h2>
+    <p>Switch between <b>Plan</b>, <b>Dollhouse</b> and <b>Photo</b>. Tap a room to inspect its switches, equipment, readings and suggestions. Tap a device name for Home Assistant's own controls. A numbered marker groups devices that overlap. Tap it to pick one.</p>
+    <p>Recent movement is an estimate from room activity, not a way to identify people. The photo view shows the lighting at capture time. The device markers update live. Rescan from another angle if surfaces are missing.</p>
+    <figure>
+      <img src="images/dollhouse.png" alt="The dollhouse view of the demo house with lit lights glowing." width="1200" height="736" loading="lazy">
+      <figcaption>Dollhouse: drag to turn, pinch or scroll to zoom.</figcaption>
+    </figure>
+
+    <h2 id="guide">Let it guide Home Aware</h2>
+    <p>Choose <b>Let it guide</b> and confirm. Home Aware can then use open paths, dim lights near sleeping rooms and consider confirmed window bearings for blinds. Device permissions stay the same. A manual change still takes priority. Choose <b>Stop guiding</b> to turn off spatial rules without losing the map.</p>
+
+    <h2 id="privacy">Privacy</h2>
+    <ul>
+      <li>Camera frames and depth stay on the phone and your computer.</li>
+      <li>Only administrators can open the imported layout and scene through the card. Protect the original files and any Home Assistant backups. Never put private files in <code>www</code>.</li>
+      <li>The photographic scene downloads only when an administrator opens the Photo view.</li>
+      <li>The card makes no requests outside your Home Assistant.</li>
+    </ul>
+
+    <h2 id="trouble">When something looks wrong</h2>
+    <table>
+      <thead><tr><th scope="col">You see</th><th scope="col">What it means</th></tr></thead>
+      <tbody>
+        <tr><td>Atlas is private</td><td>You are not signed in as an administrator, or your access changed. The plan and scene are cleared from the page.</td></tr>
+        <tr><td>Photo is disabled</td><td>The import has no scene. Rebuild with depth frames and without <code>--metadata-only</code>.</td></tr>
+        <tr><td>The 3D view could not start</td><td>This browser has no WebGL 2. The plan still works.</td></tr>
+        <tr><td>Changed somewhere else</td><td>Another person or tab saved, imported or deleted. Reload and try again.</td></tr>
+        <tr><td>That is a raw scan</td><td>You chose the <code>.hascan</code> folder or ZIP. Build it into a <code>.haatlas</code> first.</td></tr>
+      </tbody>
+    </table>
+  </article>
+</main>
+
+<footer class="colophon">
+  <span>Home Aware Atlas is open source under the MIT license.</span>
+  <span><a href="./">Try the demo</a> · <a href="https://github.com/jwaldrip/home-aware">Home Aware</a></span>
+</footer>
+</body>
+</html>

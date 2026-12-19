@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home Aware Atlas: a measured plan of your home, live in Home Assistant</title>
+<meta name="description" content="Walk your home with a LiDAR iPhone or iPad, build the plan on your own computer, and see Home Aware's rooms, devices and decisions on a measured floor plan, dollhouse and photographic view.">
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/atlas.css">
+<script type="module" src="home-aware-atlas.js"></script>
+<script type="module" src="demo/page.js"></script>
+</head>
+<body>
+<header class="mast">
+  <a class="brand" href="./"><img src="assets/mark.svg" alt="" width="34" height="34"><span>Home Aware Atlas</span></a>
+  <nav aria-label="Site">
+    <a href="./" aria-current="page">Atlas</a>
+    <a href="guide.html">Guide</a>
+    <a href="https://github.com/jwaldrip/home-aware-atlas">Source</a>
+  </nav>
+</header>
+
+<main>
+  <section class="sheet" aria-labelledby="title">
+    <div class="titleblock">
+      <h1 id="title">Home Aware Atlas</h1>
+      <p>Scan your rooms with a LiDAR phone or tablet. Check the device positions, then tap the plan to see what’s on and why Home Aware changed it.</p>
+      <dl>
+        <dt>Plan</dt><dd>Walls, doors and windows from the scan; stairs you confirm</dd>
+        <dt>Views</dt><dd>Plan, dollhouse and a photographic scene</dd>
+        <dt>Layers</dt><dd>Lights, climate, air, occupancy, openings, automation</dd>
+        <dt>Access</dt><dd>Administrators only, on your own server</dd>
+      </dl>
+      <div class="try">
+        Try the card on a fictional house:
+        <ol>
+          <li>Tap the Front room.</li>
+          <li>Turn its lighting switch on and watch the lights follow.</li>
+          <li>Turn the lights off by hand. They stay off while someone is there.</li>
+          <li><button type="button" data-walk-out>Walk out of the front room</button></li>
+        </ol>
+      </div>
+    </div>
+    <div class="stagewrap">
+      <home-aware-atlas id="live-card"></home-aware-atlas>
+      <p class="caption">Live demo. No Home Assistant, no network calls: a stand-in answers the card's private API in your browser.</p>
+    </div>
+  </section>
+
+  <section class="walk" aria-labelledby="walk-title">
+    <p class="dim">from a walk to a plan</p>
+    <h2 id="walk-title">Walk it once. Confirm what the scan found.</h2>
+    <p>Home Aware Scan uses Apple's RoomPlan on a LiDAR iPhone or iPad to record each room's walls, openings and furniture. You keep the raw scan; your computer builds the file Home Assistant imports. Step through the phone below, then send the result to the card on the right and review it like you would at home. No phone? The converter can make a synthetic scan to try the same path.</p>
+    <ol class="steps" id="walk-steps" aria-label="Scan steps"></ol>
+    <div class="walkgrid">
+      <div class="phone" id="phone" aria-label="Home Aware Scan, simulated"></div>
+      <div class="walkside">
+        <pre class="cli" id="walk-cli"><span class="c"># on your computer, from a Home Aware checkout</span>
+cd atlas/python
+python -m home_aware_atlas build ~/scans/terrace.hascan.zip ~/scans/terrace.haatlas
+python -m home_aware_atlas validate ~/scans/terrace.haatlas</pre>
+        <home-aware-atlas id="walk-card"></home-aware-atlas>
+      </div>
+    </div>
+  </section>
+
+  <section class="views" aria-labelledby="views-title">
+    <p class="dim">three ways to look</p>
+    <h2 id="views-title">The same house, drawn three ways</h2>
+    <p>These screenshots show the card with the same fictional rooms and devices as the demo.</p>
+
+    <div class="spread">
+      <figure>
+        <img src="images/plan-climate.png" alt="The Atlas plan view: rooms washed from cool blue to warm amber by their temperature, with thermostats and sensors placed where they hang." width="1200" height="760" loading="lazy">
+        <figcaption>Plan, climate layer. Ground floor of the demo house.</figcaption>
+      </figure>
+      <div class="note">
+        <h3>Plan</h3>
+        <p>Walls are drawn solid, doors with their swing, glass as a double line. Each layer washes the floors with what matters to it: light level, temperature, air quality, presence, or which doors are open.</p>
+        <p>Tap a room for its switches, lights and the reason behind each Home Aware decision.</p>
+        <div class="swatches" aria-hidden="true"><span style="background:rgb(70,120,210)"></span><span style="background:rgb(150,175,170)"></span><span style="background:rgb(214,180,110)"></span><span style="background:rgb(205,80,52)"></span></div>
+      </div>
+    </div>
+
+    <div class="spread flip">
+      <figure>
+        <img src="images/dollhouse.png" alt="The dollhouse view: the demo house in three dimensions with the walls cut away, lit lights glowing amber." width="1200" height="760" loading="lazy">
+        <figcaption>Dollhouse. Drag to turn, pinch to zoom.</figcaption>
+      </figure>
+      <div class="note">
+        <h3>Dollhouse</h3>
+        <p>The measured rooms stand up as a model you can turn. Devices keep their real height, so a ceiling light and a lamp on a table read differently.</p>
+      </div>
+    </div>
+
+    <div class="spread">
+      <figure>
+        <img src="images/photo.png" alt="The photographic view: the demo house rebuilt from soft Gaussian points, with device markers floating at their positions." width="1200" height="760" loading="lazy">
+        <figcaption>Photo. A Gaussian scene built on your computer from the scan frames.</figcaption>
+      </figure>
+      <div class="note">
+        <h3>Photo</h3>
+        <p>When the scan included camera frames, the converter builds a photographic scene. It downloads only to a signed-in administrator, only when this view opens.</p>
+      </div>
+    </div>
+
+    <div class="spread flip">
+      <figure>
+        <img src="images/review-connections.png" alt="Reviewing an import: the connections step lists each doorway with a contact sensor picker while the plan highlights its state." width="1200" height="760" loading="lazy">
+        <figcaption>Review. Each doorway gets its contact sensor, or stays unknown.</figcaption>
+      </figure>
+      <div class="note">
+        <h3>Review before anything changes</h3>
+        <p>An import arrives switched off. You match rooms to areas, choose the sensor on each door and window, confirm where devices sit, anchor blinds to their windows and check north. Then you save.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="ledger" aria-labelledby="ledger-title">
+    <p class="dim">where everything lives</p>
+    <h2 id="ledger-title">What stays where</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th scope="col">Data</th><th scope="col">Where it lives</th><th scope="col">Who can see it</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Camera frames and depth</th><td>The phone and your own computer, inside the .hascan folder</td><td>You. Home Assistant never receives photos.</td></tr>
+          <tr><th scope="row">Measured layout</th><td>Home Assistant, after you import the .haatlas file</td><td>Home Assistant administrators</td></tr>
+          <tr><th scope="row">Photographic scene</th><td>Home Assistant, next to the layout</td><td>Administrators, downloaded on demand with their sign-in</td></tr>
+          <tr><th scope="row">Room, device and door choices</th><td>Home Assistant, saved by you in review</td><td>Administrators</td></tr>
+          <tr><th scope="row">Live states</th><td>Home Assistant, as always</td><td>Whoever already sees those entities</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="limits" aria-labelledby="limits-title">
+    <h2 id="limits-title">What guiding changes, and what it leaves alone</h2>
+    <section>
+      <h3>With guiding on</h3>
+      <ul>
+        <li>Home Aware can weigh connected rooms by volume when adjusting a shared thermostat.</li>
+        <li>It can dim nearby lights when someone is asleep and the door is open or its state is unknown.</li>
+        <li>Blinds anchored to a window can use that window's bearing, once you confirm north.</li>
+        <li>Rooms a door cuts off keep their own decisions.</li>
+      </ul>
+    </section>
+    <section>
+      <h3>Always</h3>
+      <ul>
+        <li>Guiding starts off. It is a separate switch, and you can turn it off without losing the Atlas.</li>
+        <li>No new devices or permissions. The switches you already gave Home Aware still decide what it may touch.</li>
+        <li>A manual change still wins, and a door with no sensor counts as unknown, never open.</li>
+        <li>Accuracy on real hardware has not been measured yet. Check the plan, the doorways and the stairs in review before letting it guide.</li>
+      </ul>
+    </section>
+  </section>
+</main>
+
+<footer class="colophon">
+  <span>Home Aware Atlas is open source under the MIT license. The demo uses fictional rooms and devices.</span>
+  <span><a href="guide.html">Install and use the card</a> · <a href="https://github.com/jwaldrip/home-aware">Home Aware</a></span>
+</footer>
+</body>
+</html>

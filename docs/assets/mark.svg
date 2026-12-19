@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-label="Home Aware Atlas">
+  <title>Home Aware Atlas</title>
+  <!-- A measured corner: two poché walls, a door leaf and its swing, and the scanner's rays reaching the walls. -->
+  <rect width="96" height="96" fill="#dfe8d9"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M58 70 22 30" stroke="#2f6d8c" stroke-width="2.2"/>
+    <path d="M58 70 44 18" stroke="#4f8f7a" stroke-width="2.2"/>
+    <path d="M58 70 78 18" stroke="#c9a12a" stroke-width="2.2"/>
+    <path d="M58 70 18 62" stroke="#8a5aa0" stroke-width="2.2"/>
+  </g>
+  <path d="M10 10h76v14H24v62H10Z" fill="#1d2321"/>
+  <path d="M52 24h20" stroke="#dfe8d9" stroke-width="15"/>
+  <path d="M52 24v22" stroke="#1d2321" stroke-width="3.2" stroke-linecap="square"/>
+  <path d="M74 24a22 22 0 0 1-22 22" fill="none" stroke="#1d2321" stroke-width="1.6"/>
+  <circle cx="58" cy="70" r="5.5" fill="#f2c12e" stroke="#1d2321" stroke-width="2"/>
+</svg>

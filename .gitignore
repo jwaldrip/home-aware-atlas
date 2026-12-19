@@ -1,0 +1,13 @@
+node_modules/
+dist/
+docs/demo-offline.html
+*.haatlas
+*.hascan/
+*.hascan.zip
+*.splat
+*.depth
+*.conf
+*.ply
+*.usdz
+.DS_Store
+test-results/
