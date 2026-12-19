@@ -152,19 +152,38 @@ export function renderPlan(payload, o) {
     const title = room.name || room.label || room.id;
     const xs = room.floor.map((p) => p[0]);
     const roomW = Math.max(...xs) - Math.min(...xs);
-    const fs = Math.max(px(9), Math.min(fsBase, (roomW * 0.92) / (title.length * 0.6)));
-    const halfW = Math.max(title.length, (reading.label || "").length) * fs * 0.32 + r;
-    const hits = (z) => groups.filter((g) => Math.abs(g.x - cx) < halfW + r * 0.4 && g.z > z - fs * 1.2 - r * 1.3 && g.z < z + fs * 1.3 + r * 1.3).length;
-    const step = fs * 2.6 + r;
-    const candidates = [cz, cz - step, cz + step, cz - step * 1.6, cz + step * 1.6].filter((v) => pointInPolygon(cx, v, room.floor));
-    // First clear spot, otherwise the spot that covers the fewest markers.
-    const z = candidates.find((v) => hits(v) === 0) ?? candidates.sort((a, b) => hits(a) - hits(b))[0] ?? cz;
-    const x = cx;
+    const zs = room.floor.map((p) => p[1]);
+    const roomD = Math.max(...zs) - Math.min(...zs);
+    const fs = Math.max(px(10), Math.min(fsBase, (roomW * 0.85) / (title.length * 0.6)));
+    const inset = wallW * 0.8;
+    // A label box (name, optionally the reading) must sit wholly inside the
+    // floor, off the walls, and clear of every marker. Where none fits, the
+    // room keeps its name in the side list instead of a label under buttons.
+    const box = (x, z, withReading) => {
+      const half = Math.max(title.length, withReading ? (reading.label || "").length : 0) * fs * 0.31;
+      return { x0: x - half, x1: x + half, z0: z - fs * 1.05, z1: z + (withReading && reading.label ? fs * 1.35 : fs * 0.3) };
+    };
+    const fits = (b) =>
+      [[b.x0 - inset, b.z0 - inset], [b.x1 + inset, b.z0 - inset], [b.x0 - inset, b.z1 + inset], [b.x1 + inset, b.z1 + inset]].every(([x, z]) => pointInPolygon(x, z, room.floor)) &&
+      !groups.some((g) => g.x > b.x0 - r * 1.15 && g.x < b.x1 + r * 1.15 && g.z > b.z0 - r * 1.15 && g.z < b.z1 + r * 1.15);
+    const dz = fs * 2.4 + r;
+    const spots = [];
+    for (const oz of [0, -dz, dz, -dz * 1.7, dz * 1.7, -roomD / 3, roomD / 3]) for (const ox of [0, -roomW / 4, roomW / 4]) spots.push([cx + ox, cz + oz]);
+    let place = null;
+    for (const withReading of [true, false]) {
+      const hit = spots.find(([x, z]) => fits(box(x, z, withReading)));
+      if (hit) {
+        place = { x: hit[0], z: hit[1], withReading };
+        break;
+      }
+    }
+    if (!place) continue;
+    const { x, z } = place;
     const aria = `${title}${reading.label ? `, ${reading.label}` : ""}`;
     parts.push(
       `<g class="room-label" data-room="${esc(room.id)}" role="button" tabindex="0" aria-label="${esc(aria)}" aria-pressed="${o.selected === room.id}">` +
         `<text x="${c(x)}" y="${c(z - fs * 0.15)}" font-size="${c(fs)}" class="name">${esc(title)}</text>` +
-        (reading.label ? `<text x="${c(x)}" y="${c(z + fs * 1.05)}" font-size="${c(fs * 0.85)}" class="reading">${esc(reading.label)}</text>` : "") +
+        (place.withReading && reading.label ? `<text x="${c(x)}" y="${c(z + fs * 1.05)}" font-size="${c(fs * 0.85)}" class="reading">${esc(reading.label)}</text>` : "") +
         `</g>`,
     );
   }

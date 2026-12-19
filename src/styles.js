@@ -171,10 +171,10 @@ svg.plan.placing { cursor: crosshair; }
 .empty-art .ea-eye { fill: var(--atlas-accent); }
 code { font-family: var(--code-font-family, ui-monospace, monospace); font-size: 0.9em; }
 
-.tabs { display: flex; gap: 0; border-bottom: 1px solid var(--atlas-line); margin: 6px -16px 12px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; }
-.tabs button { appearance: none; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--atlas-muted); font: inherit; font-size: 0.86rem; padding: 9px 9px; cursor: pointer; white-space: nowrap; min-height: 40px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 0; border-bottom: 1px solid var(--atlas-line); margin: 6px -16px 12px; padding: 0 12px; }
+.tabs button { appearance: none; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--atlas-muted); font: inherit; font-size: 0.86rem; padding: 9px 8px; cursor: pointer; white-space: nowrap; min-height: 40px; }
 .tabs button[aria-selected="true"] { color: var(--atlas-ink); border-bottom-color: var(--atlas-ink); font-weight: 600; }
-.count { display: inline-block; min-width: 1.4em; padding: 0 4px; background: var(--atlas-bad); color: #fff; border-radius: 3px; font-size: 0.72rem; text-align: center; }
+.tab-count { display: inline-block; min-width: 1.4em; padding: 0 4px; background: var(--atlas-bad); color: #fff; border-radius: 3px; font-size: 0.72rem; text-align: center; }
 .form-list { list-style: none; margin: 0; padding: 0; }
 .form-list > li { border-bottom: 1px solid var(--atlas-line); padding: 9px 0; display: grid; gap: 6px; }
 .form-list > li > label { display: flex; flex-direction: column; }

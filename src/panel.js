@@ -442,7 +442,7 @@ export function reviewPanel(ctx) {
   const body = { rooms: roomsTab, links: linksTab, devices: devicesTab, north: northTab, save: saveTab }[tab](ctx);
   const tabs = TABS.map(
     (t) =>
-      `<button type="button" role="tab" id="tab-${t.id}" aria-controls="review-body" aria-selected="${t.id === tab}" tabindex="${t.id === tab ? 0 : -1}" data-action="tab" data-tab="${t.id}">${esc(t.label)}${t.id === "save" && ctx.errors.length ? ` <span class="count">${ctx.errors.length}</span>` : ""}</button>`,
+      `<button type="button" role="tab" id="tab-${t.id}" aria-controls="review-body" aria-selected="${t.id === tab}" tabindex="${t.id === tab ? 0 : -1}" data-action="tab" data-tab="${t.id}">${esc(t.label)}${t.id === "save" && ctx.errors.length ? ` <span class="tab-count">${ctx.errors.length}</span>` : ""}</button>`,
   ).join("");
   return (
     `<section class="review"><header class="review-head"><h3>${ctx.fresh ? "Review the import" : "Review mapping"}</h3>${btn("cancel-review", "Close review", { icon: "close", cls: "icon-only" })}</header>` +
