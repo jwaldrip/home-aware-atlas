@@ -10,6 +10,74 @@ const BASE = "/api/home_aware/atlas";
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
 
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** A real, stored (uncompressed) ZIP: the same structure the converter writes. */
+export function zipStored(files) {
+  const enc = new TextEncoder();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, data] of files) {
+    const n = enc.encode(name);
+    const crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, n.length, true);
+    parts.push(new Uint8Array(local.buffer), n, data);
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true);
+    cen.setUint16(4, 20, true);
+    cen.setUint16(6, 20, true);
+    cen.setUint32(16, crc, true);
+    cen.setUint32(20, data.length, true);
+    cen.setUint32(24, data.length, true);
+    cen.setUint16(28, n.length, true);
+    cen.setUint32(42, offset, true);
+    central.push(new Uint8Array(cen.buffer), n);
+    offset += 30 + n.length + data.length;
+  }
+  const cenSize = central.reduce((s, p) => s + p.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, cenSize, true);
+  end.setUint32(16, offset, true);
+  const all = [...parts, ...central, new Uint8Array(end.buffer)];
+  const out = new Uint8Array(all.reduce((s, p) => s + p.length, 0));
+  let o = 0;
+  for (const p of all) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+/** The demo house as a genuine plan-only .haatlas (no scene, so it stays small). */
+export function demoArchiveBytes() {
+  const atlas = { ...MODEL, splat: null };
+  return zipStored([["atlas.json", new TextEncoder().encode(JSON.stringify(atlas))]]);
+}
+
 function centroid(floor) {
   const n = floor.length;
   return [floor.reduce((s, p) => s + p[0], 0) / n, floor.reduce((s, p) => s + p[1], 0) / n];
@@ -185,10 +253,15 @@ export function createDemo(card, { start = "saved", dark = false, admin = true, 
   }
 
   const LIVING_LIGHTS = ["light.living_room", "light.living_floor_lamp", "light.living_ceiling"];
-  const decide = (state, reason) => set("sensor.home_aware_living_room_lighting", state, { reason });
+  const decide = (state, reason) =>
+    set("sensor.home_aware_living_room_lighting", state, {
+      reason,
+      source: state === "held" ? "manual" : null,
+      until: null,
+    });
 
   function livingLights(on, brightness = 153) {
-    for (const id of LIVING_LIGHTS) set(id, on ? "on" : "off", { brightness: on ? brightness : null });
+    for (const id of LIVING_LIGHTS) set(id, on ? "on" : "off", { brightness: on ? brightness : null, ...(id === "light.living_floor_lamp" ? { color_temp_kelvin: on ? 2700 : null } : {}) });
   }
 
   function later(fn, ms) {
@@ -334,9 +407,12 @@ export function createDemo(card, { start = "saved", dark = false, admin = true, 
       denied = value;
       for (const cb of subscribers) setTimeout(() => cb({ data: { revision: -1 } }), 0);
     },
+    /** A genuine synthetic .haatlas of the demo house; the card preflights it like any other file. */
     archive() {
-      // A placeholder file: the demo server ignores its bytes, a real one validates them.
-      return new File([new Uint8Array([0x50, 0x4b, 0x05, 0x06, ...new Uint8Array(18)])], "terrace.haatlas", { type: "application/octet-stream" });
+      return new File([demoArchiveBytes()], "terrace.haatlas", { type: "application/octet-stream" });
+    },
+    archiveBytes() {
+      return Array.from(demoArchiveBytes());
     },
     destroy() {
       timers.forEach(clearTimeout);

@@ -9,9 +9,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Building } from './scene/building.js';
-import { VIEWS, ease, frameBox, projectPoint } from './scene/camera.js';
+import { VIEWS, boxCorners, ease, framePoints, projectPoint } from './scene/camera.js';
 import { litLights, markersFor, roomTints } from './scene/layers.js';
-import { buildLayout, roomBounds } from './scene/layout.js';
+import { buildLayout, roomPoints } from './scene/layout.js';
 import { MarkerLayer } from './scene/markers.js';
 import { parseSplat } from './scene/splat.js';
 import { SplatLayer } from './scene/splatMesh.js';
@@ -21,6 +21,7 @@ const MODES = new Set(['dollhouse', 'photo']);
 const LIGHT_POOL = 6;
 const FLY_MS = 520;
 const DAMPING = 0.12;
+const TOOL_RESERVE = 56;
 
 /** True when the browser can create a WebGL 2 context. */
 export function supportsWebGL2(doc = globalThis.document) {
@@ -75,7 +76,9 @@ export function mountScene(host, mode, options = {}) {
 
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    // Multisampling multiplies the blended fragment work of splats and adds nothing to soft
+    // Gaussians, so the photographic view renders without it.
+    renderer = new THREE.WebGLRenderer({ antialias: mode !== 'photo', alpha: true, powerPreference: 'high-performance' });
   } catch {
     return unsupported();
   }
@@ -246,6 +249,8 @@ export function mountScene(host, mode, options = {}) {
     height = Math.max(1, Math.round(r.height));
     applySize();
     camera.aspect = width / height;
+    // Keep the framed model clear of the tool column on the right.
+    camera.setViewOffset(width, height, TOOL_RESERVE / 2, 0, width, height);
     camera.updateProjectionMatrix();
     if (!hasFramed && (layout.rooms.length || splat)) fit(false);
     request();
@@ -288,8 +293,8 @@ export function mountScene(host, mode, options = {}) {
     const preset = topView ? { ...VIEWS.top, fov: view.fov } : view;
     const angles = keepAngles ? { ...currentAngles(), fov: view.fov } : preset;
     const room = opts.selected ? layout.roomById.get(opts.selected) : null;
-    const box = room ? roomBounds(room) : sceneBounds();
-    const f = frameBox(box, { ...angles, elevation: topView ? 89 : angles.elevation }, camera.aspect, room ? 1.15 : 1.05);
+    const points = room ? roomPoints([room]) : layout.rooms.length ? roomPoints(layout.rooms) : boxCorners(sceneBounds());
+    const f = framePoints(points, { ...angles, elevation: topView ? 89 : angles.elevation }, Math.max(0.2, (width - TOOL_RESERVE) / height), room ? 1.15 : 1.05);
     camera.near = Math.max(0.02, f.distance / 400);
     camera.far = f.distance * 20 + 50;
     camera.updateProjectionMatrix();

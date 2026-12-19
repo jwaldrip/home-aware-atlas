@@ -225,6 +225,7 @@ export function validateDraft(draft, payload, states = {}) {
     if (seenEntity.has(p.entity_id)) errors.push(`${p.entity_id} is placed twice.`);
     seenEntity.add(p.entity_id);
     if (!rooms.has(p.room)) errors.push(`${p.entity_id} sits in an unknown room.`);
+    else if (!draft.membership[p.room]) errors.push(`${p.entity_id} is placed in ${nameOf(rooms, p.room)}, which is not mapped to an area.`);
     if (!Array.isArray(p.position) || p.position.length !== 3 || p.position.some((v) => !Number.isFinite(Number(v)))) {
       errors.push(`${p.entity_id} has no valid position.`);
     }
@@ -264,11 +265,25 @@ function nameOf(rooms, id) {
   return rooms.get(id)?.name || id;
 }
 
+/**
+ * Map a scanned room to an area, or unmap it. When the area changes, every
+ * device placed in that room belonged to the old area, so those placements
+ * are dropped; fresh proposals for the new area come from /propose.
+ */
 export function setMembership(draft, roomId, areaId) {
   const membership = { ...draft.membership };
+  const before = membership[roomId] || null;
   if (areaId) membership[roomId] = areaId;
   else delete membership[roomId];
-  return { ...draft, membership };
+  const changed = before !== (areaId || null);
+  return { ...draft, membership, placements: changed ? draft.placements.filter((p) => p.room !== roomId) : draft.placements };
+}
+
+/** Change the bearing. Any change withdraws the confirmation, which must be given again. */
+export function setNorth(draft, degrees) {
+  const next = ((Math.round(Number(degrees) || 0) % 360) + 360) % 360;
+  const prev = ((Math.round(Number(draft.north_deg) || 0) % 360) + 360) % 360;
+  return { ...draft, north_deg: next, north_confirmed: next === prev ? draft.north_confirmed : false };
 }
 
 /**

@@ -2,9 +2,9 @@
 // controls, the overview, the import and review forms, and dialogs.
 // Pure string builders; index.js wires the data-action attributes.
 
-import { esc, fmt, domainOf, entityName, isUnavailable, flattenEntities, areaEntities } from "./util.js";
+import { esc, fmt, domainOf, entityName, isUnavailable, flattenEntities, areaEntities, num, ago } from "./util.js";
 import { glyph } from "./glyphs.js";
-import { roomInfo, roomLayer, roomLights, scopeLabel, LAYERS, entityKind } from "./layers.js";
+import { roomInfo, roomLayer, roomLights, scopeLabel, LAYERS, entityKind, suggestions, describeSuggestion } from "./layers.js";
 import {
   layoutOf,
   roomMap,
@@ -18,6 +18,12 @@ import {
 const btn = (action, label, { icon, cls = "", attrs = "", disabled = false, pressed } = {}) =>
   `<button type="button" class="b ${cls}" data-action="${action}" ${attrs}${disabled ? " disabled" : ""}${pressed === undefined ? "" : ` aria-pressed="${pressed}"`}>${icon ? glyph(icon, 16) : ""}<span>${esc(label)}</span></button>`;
 
+function swatch(st) {
+  const rgb = st?.state === "on" && Array.isArray(st.attributes?.rgb_color) ? st.attributes.rgb_color.map(num) : null;
+  if (!rgb || rgb.length !== 3 || rgb.some((v) => v === null)) return "";
+  return ` <i class="swatch" style="background:rgb(${rgb.map((v) => Math.max(0, Math.min(255, Math.round(v)))).join(",")})" aria-hidden="true"></i>`;
+}
+
 function stateText(hass, st) {
   if (!st) return "not found";
   if (typeof hass?.formatEntityState === "function") {
@@ -29,6 +35,72 @@ function stateText(hass, st) {
   }
   const u = st.attributes?.unit_of_measurement;
   return `${st.state}${u ? ` ${u}` : ""}`;
+}
+
+function clock(value) {
+  if (!value) return "";
+  const t = typeof value === "number" ? new Date(value * 1000) : new Date(value);
+  return Number.isNaN(t.getTime()) ? String(value) : t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+/**
+ * What a person needs to know about an entity at a glance: brightness and
+ * colour temperature for lamps, speed for fans, position for blinds and
+ * vents, current and target and action for thermostats. Missing attributes
+ * are left out rather than shown as zero.
+ */
+export function richNote(hass, id) {
+  const st = hass.states?.[id];
+  if (!st) return "not found";
+  const a = st.attributes || {};
+  const d = domainOf(id);
+  if (st.state === "unavailable") return "Unavailable";
+  if (d === "light") {
+    if (st.state !== "on") return st.state === "off" ? "Off" : stateText(hass, st);
+    const parts = [];
+    const b = num(a.brightness);
+    if (b !== null) parts.push(`${Math.round((b / 255) * 100)}%`);
+    const k = num(a.color_temp_kelvin);
+    if (k !== null) parts.push(`${Math.round(k)} K`);
+    return parts.length ? `On · ${parts.join(" · ")}` : "On";
+  }
+  if (d === "fan") {
+    const p = num(a.percentage);
+    return st.state === "on" ? (p !== null ? `On · ${Math.round(p)}%` : "On") : st.state === "off" ? "Off" : stateText(hass, st);
+  }
+  if (d === "cover") {
+    const p = num(a.current_position);
+    const tilt = num(a.current_tilt_position);
+    if (p !== null) return `${Math.round(p)}% open${tilt !== null ? ` · tilt ${Math.round(tilt)}%` : ""}`;
+    return stateText(hass, st);
+  }
+  if (d === "climate") {
+    const parts = [];
+    const cur = num(a.current_temperature);
+    if (cur !== null) parts.push(`${fmt(cur)}° now`);
+    const tgt = num(a.temperature);
+    const lo = num(a.target_temp_low);
+    const hi = num(a.target_temp_high);
+    if (tgt !== null) parts.push(`set ${fmt(tgt)}°`);
+    else if (lo !== null && hi !== null) parts.push(`set ${fmt(lo)} to ${fmt(hi)}°`);
+    parts.push(String(a.hvac_action || st.state).replace(/_/g, " "));
+    return parts.join(" · ");
+  }
+  return stateText(hass, st);
+}
+
+/** Decision sensors: the state, why, and for a hold who caused it and until when. */
+export function decisionNote(hass, id, scope) {
+  const st = hass.states?.[id];
+  if (!st) return `${scopeLabel(scope)}: not found`;
+  const a = st.attributes || {};
+  const parts = [`${scopeLabel(scope)}: ${st.state}`];
+  if (st.state === "held") {
+    if (a.source) parts.push(`by ${String(a.source).replace(/_/g, " ")}`);
+    if (a.until) parts.push(`until ${clock(a.until)}`);
+  }
+  if (a.reason) parts.push(String(a.reason));
+  return parts.join(" · ");
 }
 
 export function entityRow(hass, id, { control = false, note = "" } = {}) {
@@ -46,7 +118,7 @@ export function entityRow(hass, id, { control = false, note = "" } = {}) {
   }
   return (
     `<li class="ent k-${entityKind(id, st)}${unavailable ? " unavailable" : ""}">` +
-    `<button type="button" class="ent-name" data-action="more-info" data-entity="${esc(id)}">${glyph(entityKind(id, st), 16)}<span><b>${esc(name)}</b><small>${esc(note || stateText(hass, st))}</small></span></button>` +
+    `<button type="button" class="ent-name" data-action="more-info" data-entity="${esc(id)}">${glyph(entityKind(id, st), 16)}<span><b>${esc(name)}</b><small>${esc(note || richNote(hass, id))}${swatch(st)}</small></span></button>` +
     control_ +
     `</li>`
   );
@@ -81,31 +153,52 @@ export function roomDrawer(ctx) {
   if (reading.detail) parts.push(`<p class="reading-line">${esc(reading.detail)}</p>`);
   if (preview) parts.push(`<p class="note">Review preview: controls are read only until you save.</p>`);
 
-  const occupancy = info.occupancy ? [entityRow(hass, info.occupancy, { note: info.sleeping ? "Sleeping" : "" })] : [];
-  const controls = Object.entries(info.controls || {}).map(([scope, id]) => entityRow(hass, id, { control: live, note: `${scopeLabel(scope)}: ${stateText(hass, hass.states?.[id])}` }));
-  const lights = roomLights(payload, selected).map((id) => entityRow(hass, id, { control: live }));
-  const thermostat = flattenEntities({ t: info.devices?.thermostat }).map((id) => {
-    const a = hass.states?.[id]?.attributes || {};
-    const note = Number.isFinite(Number(a.current_temperature)) ? `${fmt(a.current_temperature)}° now${a.temperature !== undefined ? ` · set ${fmt(a.temperature)}°` : ""}` : "";
-    return entityRow(hass, id, { note });
+  const m = info.measurements || {};
+  const used = new Set();
+  const take = (ids) => ids.filter((id) => typeof id === "string" && id.includes(".") && !used.has(id) && used.add(id));
+  const occ = info.occupancy ? hass.states?.[info.occupancy] : null;
+  const presence = take([info.occupancy]).map((id) => entityRow(hass, id, { note: info.sleeping === true ? "Sleeping" : occ ? (occ.state === "on" ? "Someone is here" : occ.state === "off" ? "Empty" : richNote(hass, id)) : "" }));
+  const controls = Object.entries(info.controls || {}).filter(([, id]) => take([id]).length).map(([scope, id]) => entityRow(hass, id, { control: live, note: `${scopeLabel(scope)}: ${richNote(hass, id)}` }));
+  const decisions = Object.entries(info.decisions || {}).filter(([, id]) => take([id]).length).map(([scope, id]) => entityRow(hass, id, { note: decisionNote(hass, id, scope) }));
+  const devs = flattenEntities(info.devices);
+  const byDomain = (list) => take(devs.filter((id) => list.includes(domainOf(id))));
+  // Room-level light groups first, then each physical lamp with its own brightness and colour.
+  const lights = take([...roomLights(payload, selected), ...flattenEntities({ b: info.devices?.bulbs }), ...devs.filter((id) => domainOf(id) === "light")]).map((id) => entityRow(hass, id, { control: live }));
+  const climate = byDomain(["climate", "water_heater"]).map((id) => entityRow(hass, id));
+  const air = byDomain(["fan", "humidifier"]).map((id) => entityRow(hass, id, { control: live }));
+  const covers = byDomain(["cover"]).map((id) => entityRow(hass, id, { control: live }));
+  const suggestionIds = take([m.lighting_suggestion, m.air_suggestion]);
+  const suggestionRows = suggestionIds.map((id) => {
+    const list = suggestions(hass.states, id);
+    return entityRow(hass, id, { note: list.length ? list.map(describeSuggestion).join("; ") : "Nothing to suggest" });
   });
-  const measurements = Object.entries(info.measurements || {}).map(([, id]) => entityRow(hass, id));
-  const decisions = Object.entries(info.decisions || {}).map(([scope, id]) => {
-    const st = hass.states?.[id];
-    const reason = st?.attributes?.reason;
-    return entityRow(hass, id, { note: `${scopeLabel(scope)}: ${st ? st.state : "not found"}${reason ? ` · ${reason}` : ""}` });
-  });
-  const resume = info.resume ? [entityRow(hass, info.resume, { control: live, note: "Clear manual holds" })] : [];
+  const shared = m.airspace_pm25 ? hass.states?.[m.airspace_pm25] : null;
+  if (m.airspace_pm25) used.add(m.airspace_pm25);
+  const readings = take(Object.entries(m).filter(([k]) => !["lighting_suggestion", "air_suggestion", "airspace_pm25"].includes(k)).map(([, id]) => id)).map((id) => entityRow(hass, id));
+  const other = take(devs).map((id) => entityRow(hass, id, { control: live }));
+  const resume = info.resume ? take([info.resume]).map((id) => entityRow(hass, id, { control: live, note: "Clear manual holds" })) : [];
 
   const group = (title, rows) => (rows.length ? `<h4>${esc(title)}</h4><ul class="ents">${rows.join("")}</ul>` : "");
-  parts.push(group("Presence", occupancy));
+  parts.push(group("Presence", presence));
   parts.push(group("Home Aware switches", controls));
-  parts.push(group("Lights", lights));
-  parts.push(group("Climate", thermostat));
   parts.push(group("What it would do", decisions));
-  parts.push(group("Readings", measurements));
+  parts.push(group("Lights", lights));
+  parts.push(group("Climate", climate));
+  parts.push(group("Air", air));
+  parts.push(group("Blinds and vents", covers));
+  parts.push(group("Suggestions", suggestionRows));
+  parts.push(group("Readings", readings));
+  if (shared && !isUnavailable(shared)) {
+    const a = shared.attributes || {};
+    const value = num(shared.state);
+    const sharing = a.basis === "airspace";
+    const why = sharing
+      ? `Sharing air${a.airspace ? ` with ${a.airspace}` : ""} right now${a.cooking ? ", cooking nearby" : ""}${Array.isArray(a.doors) && a.doors.length ? ` through ${a.doors.length} open door${a.doors.length > 1 ? "s" : ""}` : ""}.`
+      : "Isolated: this room's own reading is used.";
+    parts.push(group("Air sharing", [entityRow(hass, m.airspace_pm25, { note: `${value !== null ? `PM2.5 ${fmt(value, 0)}${shared.attributes?.unit_of_measurement ? ` ${shared.attributes.unit_of_measurement}` : ""} · ` : ""}${why}` })]));
+  }
+  parts.push(group("Other devices", other));
   parts.push(group("Holds", resume));
-  if (info.airspace) parts.push(`<p class="note">Shares air with: ${esc(info.airspace)}</p>`);
   return `<section class="drawer" aria-live="polite">${parts.join("")}</section>`;
 }
 
@@ -123,9 +216,25 @@ export function overview(ctx) {
     .join("");
   const unmappedCount = rooms.filter((r) => !payload.membership?.[r.id]).length;
   const linksDisabled = (payload.links || []).filter((l) => l.enabled === false).length;
+  const title = (area) => payload.rooms?.[area]?.title || hass.areas?.[area]?.name || area;
+  const recent = [...(payload.recent || [])]
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 4)
+    .map((s) => `<li><span>${esc([s.from, ...(s.via || []), s.to].map(title).join(" to "))}</span><small>${esc(ago(s.at, ctx.now))}</small></li>`)
+    .join("");
+  const zones = (payload.zones || [])
+    .map((z) => {
+      const control = z.control ? hass.states?.[z.control] : null;
+      const decision = z.decision ? hass.states?.[z.decision] : null;
+      const status = [control ? `control ${control.state}` : "", decision ? `${decision.state}${decision.attributes?.reason ? `: ${decision.attributes.reason}` : ""}` : ""].filter(Boolean).join(" · ") || "No zone control";
+      return `<li><b>${esc(z.name)}</b><small>${esc(`${(z.rooms || []).map(title).join(", ")}${z.priority ? `; ${title(z.priority)} leads` : ""}`)}</small><small>${esc(status)}</small></li>`;
+    })
+    .join("");
   return (
     `<section class="overview">` +
     `<h3>${esc(layerName)}</h3><ul class="room-list">${items}</ul>` +
+    (recent ? `<h4>Recent movement</h4><ul class="mini-list">${recent}</ul>` : "") +
+    (zones ? `<h4>Zones</h4><ul class="mini-list zones">${zones}</ul>` : "") +
     `<dl class="facts">` +
     `<div><dt>Layout</dt><dd>${payload.active ? "Guiding Home Aware" : "View only"}</dd></div>` +
     `<div><dt>Rooms</dt><dd>${rooms.length}${unmappedCount ? ` · ${unmappedCount} unmapped` : ""}</dd></div>` +
@@ -311,7 +420,7 @@ function northTab(ctx) {
   return (
     `<div class="north-edit"><div class="north-dial" style="--north:${-Number(draft.north_deg) || 0}deg" aria-hidden="true">${glyph("compass", 64)}<span>N</span></div>` +
     `<div><label class="field">Bearing of the plan's up direction<input type="number" min="0" max="359" step="1" inputmode="numeric" data-field="north" value="${esc(fmt(draft.north_deg, 0))}"> °</label>` +
-    `<p class="hint">The scan recorded ${source === "none" ? "no compass reading" : source === "compass" ? "a phone compass reading, which steel and wiring can skew" : "a bearing you entered"}. Check it against a map before confirming.</p>` +
+    `<p class="hint">The scan recorded ${source === "none" ? "no bearing, so this is a guess until you set it" : source === "compass" ? "a compass bearing, which steel and wiring can skew" : "a bearing typed in the Scan app"}. Check it against a map before confirming.</p>` +
     `<label class="check"><input type="checkbox" data-field="north-confirmed"${draft.north_confirmed ? " checked" : ""}>North is right. Allow sun and window bearing decisions.</label></div></div>`
   );
 }

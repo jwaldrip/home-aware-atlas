@@ -97,7 +97,7 @@ svg.plan.placing { cursor: crosshair; }
 .plan .marker.missing { opacity: 0.4; }
 .plan .cluster .stack { opacity: 0.85; }
 .plan .cluster .count-bg { fill: var(--atlas-ink); }
-.plan .cluster .count { fill: var(--atlas-paper); text-anchor: middle; font-weight: 700; font-variant-numeric: tabular-nums; }
+.plan .cluster .cluster-n { fill: var(--atlas-paper); text-anchor: middle; font-weight: 700; font-variant-numeric: tabular-nums; }
 .picker { position: absolute; z-index: 4; background: var(--atlas-paper); border: 1px solid var(--atlas-line); border-radius: 8px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18); padding: 6px 12px 8px; max-height: calc(100% - 16px); overflow: auto; }
 .picker header { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.86rem; }
 .picker .ent:last-child { border-bottom: 0; }
@@ -151,6 +151,11 @@ svg.plan.placing { cursor: crosshair; }
 .room-list { list-style: none; margin: 0; padding: 0; }
 .room-list button { appearance: none; width: 100%; display: flex; justify-content: space-between; gap: 10px; border: 0; border-bottom: 1px solid var(--atlas-line); background: none; color: inherit; font: inherit; padding: 9px 0; cursor: pointer; text-align: left; }
 .room-list span { color: var(--atlas-muted); font-variant-numeric: tabular-nums; }
+.mini-list { list-style: none; margin: 0; padding: 0; }
+.mini-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; border-bottom: 1px solid var(--atlas-line); padding: 6px 0; font-size: 0.86rem; }
+.mini-list small { color: var(--atlas-muted); font-size: 0.78rem; }
+.mini-list.zones li { flex-direction: column; }
+.swatch { display: inline-block; width: 0.8em; height: 0.8em; border: 1px solid var(--atlas-line); vertical-align: -0.1em; margin-left: 4px; }
 .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin: 14px 0 0; }
 .facts div { border-top: 1px solid var(--atlas-line); padding-top: 6px; }
 .facts dt { font-size: 0.74rem; color: var(--atlas-muted); }

@@ -2,10 +2,11 @@
 // request carries the signed-in admin's bearer token and stays same-origin.
 
 import { safeSplatPath } from "./model.js";
+import { preflightAtlasFile, ArchiveError, MAX_ARCHIVE } from "./archive.js";
 
 export const BASE = "/api/home_aware/atlas";
 export const CHANGED_EVENT = "home_aware_atlas_changed";
-export const MAX_ARCHIVE = 16 * 1024 * 1024;
+export { MAX_ARCHIVE };
 
 export class AtlasError extends Error {
   constructor(status, message) {
@@ -61,11 +62,19 @@ export class AtlasClient {
     return this.json(BASE, { method: "GET" });
   }
 
-  /** Upload a raw .haatlas archive. The caller confirms any replacement first. */
+  /**
+   * Upload a .haatlas archive. The caller confirms any replacement first.
+   * The archive is checked here, before any authenticated request, so a raw
+   * scan with camera frames never leaves the browser.
+   */
   async importArchive(file, revision) {
-    if (!file || typeof file.size !== "number") throw new AtlasError(0, "Choose a .haatlas file.");
-    if (file.size > MAX_ARCHIVE) throw new AtlasError(413, "That archive is over the 16 MiB limit.");
-    const body = typeof file.arrayBuffer === "function" ? await file.arrayBuffer() : file;
+    let body;
+    try {
+      body = await preflightAtlasFile(file);
+    } catch (err) {
+      if (err instanceof ArchiveError) throw new AtlasError(file?.size > MAX_ARCHIVE ? 413 : 0, err.message);
+      throw new AtlasError(0, "The file could not be read.");
+    }
     return this.json(`${BASE}?rev=${Number(revision) || 0}`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },

@@ -1,7 +1,7 @@
 // What each plan layer says about a room, computed from live hass states.
 // Pure: payload + states in, plain objects out.
 
-import { domainOf, flattenEntities, isUnavailable, fmt } from "./util.js";
+import { domainOf, flattenEntities, isUnavailable, fmt, num as toNum } from "./util.js";
 import { linkState } from "./model.js";
 
 export const LAYERS = [
@@ -91,8 +91,7 @@ export function entityActive(entityId, st) {
 function num(states, id) {
   const st = states?.[id];
   if (isUnavailable(st)) return null;
-  const n = Number(st.state);
-  return Number.isFinite(n) ? n : null;
+  return toNum(st.state);
 }
 
 function unit(states, id, fallback = "") {
@@ -123,7 +122,7 @@ export function roomTemperature(payload, roomId, states, membership) {
   const thermostat = info?.devices?.thermostat;
   const tid = Array.isArray(thermostat) ? thermostat[0] : thermostat;
   const t = tid ? states?.[tid]?.attributes?.current_temperature : undefined;
-  if (Number.isFinite(Number(t))) return { value: Number(t), unit: states?.[tid]?.attributes?.temperature_unit || "°" };
+  if (toNum(t) !== null) return { value: toNum(t), unit: states?.[tid]?.attributes?.temperature_unit || "°" };
   return null;
 }
 
@@ -189,21 +188,31 @@ export function roomLayer(payload, roomId, layer, states, membership = payload?.
     const readings = [];
     let worst = null;
     const order = { good: 0, fair: 1, poor: 2 };
-    for (const [key, label] of [["pm25", "PM2.5"], ["co2", "CO₂"], ["voc", "VOC"]]) {
+    const keys = [m.pm25 ? ["pm25", "PM2.5"] : ["airspace_pm25", "PM2.5"], ["co2", "CO₂"], ["voc", "VOC"]];
+    for (const [key, label] of keys) {
       if (!m[key]) continue;
       const v = num(states, m[key]);
       if (v === null) continue;
-      const band = airBand(key, v);
-      if (!worst || order[band] > order[worst]) worst = band;
+      // VOC units differ between sensors, so a VOC number alone never claims "good".
+      const band = key === "voc" ? null : airBand(key === "airspace_pm25" ? "pm25" : key, v);
+      if (band && (!worst || order[band] > order[worst])) worst = band;
       readings.push(`${label} ${fmt(v, 0)}${unit(states, m[key]) ? ` ${unit(states, m[key])}` : ""}`);
     }
-    const suggestion = m.air_suggestion && !isUnavailable(states?.[m.air_suggestion]) ? states[m.air_suggestion].state : null;
-    if (!readings.length) return { fill: null, strength: 0, label: "No reading", detail: suggestion ? `Suggests ${suggestion}` : "No air quality sensors." };
+    // Home Aware's ventilation reasons are authoritative, even when it is keeping windows shut.
+    const vent = m.ventilation ? states?.[m.ventilation] : null;
+    const reasons = Array.isArray(vent?.attributes?.reasons) ? vent.attributes.reasons : [];
+    const flagged = [["voc_high", "VOC high"], ["co2_high", "CO₂ high"]].filter(([r]) => reasons.includes(r));
+    if (flagged.length) {
+      worst = "poor";
+      readings.unshift(...flagged.map(([, label]) => label));
+    }
+    const suggestion = suggestionText(states, m.air_suggestion);
+    if (!readings.length) return { fill: null, strength: 0, label: "No reading", detail: suggestion || "No air quality sensors." };
     return {
-      fill: BAND_COLOR[worst],
-      strength: worst === "good" ? 0.22 : 0.4,
+      fill: worst ? BAND_COLOR[worst] : null,
+      strength: !worst ? 0 : worst === "good" ? 0.22 : 0.4,
       label: readings[0],
-      detail: `${readings.join(" · ")}${suggestion ? ` · suggests ${suggestion}` : ""}`,
+      detail: `${readings.join(" · ")}${suggestion ? ` · ${suggestion}` : ""}`,
     };
   }
 
@@ -259,17 +268,46 @@ function lightsReading(payload, roomId, states, membership, m) {
   const on = lights.filter((id) => states?.[id]?.state === "on");
   let level = 0;
   for (const id of on) {
-    const b = Number(states[id].attributes?.brightness);
-    level = Math.max(level, Number.isFinite(b) ? b / 255 : 1);
+    const b = toNum(states[id].attributes?.brightness);
+    level = Math.max(level, b !== null ? b / 255 : 1);
   }
-  const suggestion = m.lighting_suggestion && !isUnavailable(states?.[m.lighting_suggestion]) ? states[m.lighting_suggestion].state : null;
+  const suggestion = suggestionText(states, m.lighting_suggestion);
   const label = lights.length === 0 ? "No lights" : on.length === 0 ? "Off" : `${Math.round(level * 100)}%`;
   return {
     fill: on.length ? "rgb(255,190,92)" : null,
     strength: on.length ? 0.2 + level * 0.5 : 0,
     label,
-    detail: lights.length ? `${on.length} of ${lights.length} on${suggestion ? ` · suggests ${suggestion}` : ""}` : "No lights configured.",
+    detail: lights.length ? `${on.length} of ${lights.length} on${suggestion ? ` · ${suggestion}` : ""}` : "No lights configured.",
   };
+}
+
+/**
+ * Suggestion sensors report a count as their state and the details in
+ * attributes.suggestions[] ({setting, current, target}). Zero says nothing.
+ */
+export function suggestions(states, id) {
+  const st = id ? states?.[id] : null;
+  if (isUnavailable(st)) return [];
+  const list = Array.isArray(st.attributes?.suggestions) ? st.attributes.suggestions : [];
+  return list.filter((s) => s && s.setting);
+}
+
+export function suggestionText(states, id) {
+  const st = id ? states?.[id] : null;
+  if (isUnavailable(st)) return "";
+  const count = toNum(st.state);
+  const list = suggestions(states, id);
+  const n = count ?? list.length;
+  if (!n) return "";
+  return n === 1 && list[0] ? `suggests ${describeSuggestion(list[0])}` : `${n} suggestions`;
+}
+
+export function describeSuggestion(s) {
+  const setting = String(s.setting).replace(/_/g, " ");
+  const has = (v) => v !== null && v !== undefined && v !== "";
+  if (has(s.current) && has(s.target)) return `${setting} from ${s.current} to ${s.target}`;
+  if (has(s.target)) return `${setting} to ${s.target}`;
+  return setting;
 }
 
 /** Pretty label for a Home Aware scope key such as "lighting" or "air_purifier". */

@@ -48,8 +48,15 @@ function findChromium() {
 }
 
 before(async () => {
-  const out = await build({ entryPoints: [path.join(ROOT, "src/index.js")], bundle: true, format: "esm", target: "es2022", write: false, logLevel: "silent" });
-  bundle = out.outputFiles[0].contents;
+  if (process.env.CI) {
+    // CI tests the release asset it already built, never a fresh bundle.
+    const dist = process.env.ATLAS_DIST ? path.resolve(process.env.ATLAS_DIST) : path.join(ROOT, "dist/home-aware-atlas.js");
+    if (!fs.existsSync(dist)) throw new Error("CI: dist/home-aware-atlas.js is missing. The interactions job must run against the release bundle.");
+    bundle = fs.readFileSync(dist);
+  } else {
+    const out = await build({ entryPoints: [path.join(ROOT, "src/index.js")], bundle: true, format: "esm", target: "es2022", write: false, logLevel: "silent" });
+    bundle = out.outputFiles[0].contents;
+  }
   server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://x");
     if (url.pathname === "/harness.html") return res.writeHead(200, { "Content-Type": "text/html" }).end(HARNESS);
@@ -80,6 +87,9 @@ async function open(query = "", viewport = { width: 1280, height: 900 }) {
   return { page, context, errors };
 }
 
+/** The demo's genuine synthetic .haatlas, built in the page. */
+const archive = async (page) => Buffer.from(await page.evaluate(() => window.demo.archiveBytes()));
+
 const living = (page) =>
   page.evaluate(() => {
     const s = window.demo.states;
@@ -109,8 +119,16 @@ test("live card: preview without a device call, enable lighting, a manual off ho
 test("import, review, map, connect, place, anchor, save, guide and delete", async () => {
   const { page, context, errors } = await open("?start=empty");
   await page.locator(".empty h3", { hasText: "No layout yet" }).waitFor();
-  await page.locator("[data-file]").setInputFiles({ name: "home.haatlas", mimeType: "application/octet-stream", buffer: Buffer.from([0x50, 0x4b, 5, 6, ...new Array(18).fill(0)]) });
+  assert.equal(await page.locator("[data-file]").getAttribute("accept"), ".haatlas");
+  const chooserP = page.waitForEvent("filechooser");
+  await page.locator('[data-action="import"]').click();
+  const chooser = await chooserP;
+  // Repaint while the chooser is open; the first import must still go through.
+  await page.evaluate(() => window.demo.setState("binary_sensor.demo_living_room_motion", "off"));
+  await page.waitForTimeout(200);
+  await chooser.setFiles({ name: "home.haatlas", mimeType: "application/octet-stream", buffer: await archive(page) });
   await page.locator(".review h3", { hasText: "Review the import" }).waitFor();
+  assert.equal((await page.evaluate(() => window.demo.calls.find((c) => c.method === "POST"))).path, "/api/home_aware/atlas?rev=0");
   await page.locator('select[data-field="membership"][data-room="front"]').selectOption("living_room");
   await page.waitForFunction(() => window.demo.calls.some((c) => c.path === "/api/home_aware/atlas/propose"));
   await page.locator('select[data-field="membership"][data-room="shower"]').selectOption("shower_room");
@@ -210,6 +228,89 @@ test("replacing an Atlas asks first; a change elsewhere marks the review stale a
   await context.close();
 });
 
+test("replace through the real file chooser survives a repaint while the chooser is open", async () => {
+  const { page, context, errors } = await open();
+  await page.locator("svg.plan").waitFor();
+  await page.locator('[data-action="import"]').click();
+  await page.locator(".dialog h3", { hasText: "Replace the current Atlas?" }).waitFor();
+  const chooserP = page.waitForEvent("filechooser");
+  await page.locator('button[data-action="dialog-confirm"]').click();
+  const chooser = await chooserP;
+  // The dialog closing and a live state change both repaint the card while the chooser is open.
+  await page.evaluate(() => window.demo.setState("binary_sensor.demo_living_room_motion", "off"));
+  await page.waitForTimeout(300);
+  await chooser.setFiles({ name: "new.haatlas", mimeType: "application/octet-stream", buffer: await archive(page) });
+  await page.locator(".review h3", { hasText: "Review the import" }).waitFor();
+  const post = await page.evaluate(() => window.demo.calls.find((c) => c.method === "POST" && c.path.startsWith("/api/home_aware/atlas?")));
+  assert.equal(post.path, "/api/home_aware/atlas?rev=3", "the revision chosen at the click is sent");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a file chosen after the Atlas changed elsewhere is refused and nothing is imported", async () => {
+  const { page, context } = await open();
+  await page.locator("svg.plan").waitFor();
+  await page.locator('[data-action="import"]').click();
+  const chooserP = page.waitForEvent("filechooser");
+  await page.locator('button[data-action="dialog-confirm"]').click();
+  const chooser = await chooserP;
+  await page.evaluate(() => window.demo.externalSave());
+  await page.waitForFunction(() => document.querySelector("home-aware-atlas").payload?.revision === 4);
+  await chooser.setFiles({ name: "late.haatlas", mimeType: "application/octet-stream", buffer: await archive(page) });
+  await page.locator('.side [role="status"]', { hasText: "changed while that was open" }).waitFor();
+  assert.equal(await page.locator(".review").count(), 0);
+  assert.equal(await page.evaluate(() => window.demo.calls.some((c) => c.method === "POST")), false, "no upload was even attempted");
+  assert.equal(await page.evaluate(() => window.demo.atlas.revision), 4, "the server kept the other change");
+  await context.close();
+});
+
+test("a raw scan is refused in the browser and never uploaded", async () => {
+  const { page, context } = await open("?start=empty");
+  await page.locator(".empty h3").waitFor();
+  const bytes = await archive(page);
+  const chooserP = page.waitForEvent("filechooser");
+  await page.locator('[data-action="import"]').click();
+  await (await chooserP).setFiles({ name: "walk.hascan.zip", mimeType: "application/zip", buffer: bytes });
+  await page.locator(".error", { hasText: "raw scan" }).waitFor();
+  assert.equal(await page.evaluate(() => window.demo.calls.some((c) => c.method === "POST")), false);
+  await context.close();
+});
+
+test("a dialog confirms only the revision it was opened on", async () => {
+  const { page, context } = await open();
+  await page.locator("svg.plan").waitFor();
+  await page.locator('[data-action="delete"]').click();
+  await page.locator(".dialog h3", { hasText: "Delete the Atlas?" }).waitFor();
+  await page.evaluate(() => window.demo.externalSave());
+  await page.locator('button[data-action="dialog-confirm"]').click();
+  await page.locator('.side [role="status"]', { hasText: "changed while that was open" }).waitFor();
+  assert.equal(await page.evaluate(() => window.demo.atlas.model !== null), true, "nothing was deleted");
+  assert.equal(await page.evaluate(() => window.demo.calls.some((c) => c.method === "DELETE")), false);
+
+  await page.locator('[data-action="activate"]').click();
+  await page.evaluate(() => window.demo.externalSave());
+  await page.locator('button[data-action="dialog-confirm"]').click();
+  await page.locator('.side [role="status"]', { hasText: "changed while that was open" }).waitFor();
+  assert.equal(await page.evaluate(() => window.demo.atlas.active), false, "guiding was not turned on");
+  await context.close();
+});
+
+test("review: a new bearing withdraws north confirmation; remapping a room drops its devices", async () => {
+  const { page, context } = await open();
+  await page.locator('[data-action="review"]').click();
+  await page.locator('[data-action="tab"][data-tab="north"]').click();
+  assert.equal(await page.locator('input[data-field="north-confirmed"]').isChecked(), true);
+  await page.locator('input[data-field="north"]').fill("40");
+  await page.locator('input[data-field="north"]').dispatchEvent("change");
+  await page.waitForFunction(() => document.querySelector("home-aware-atlas").review.draft.north_confirmed === false);
+  await page.locator('input[data-field="north-confirmed"]:not(:checked)').waitFor();
+  await page.locator('[data-action="tab"][data-tab="rooms"]').click();
+  await page.locator('select[data-field="membership"][data-room="front"]').selectOption("");
+  const left = await page.evaluate(() => document.querySelector("home-aware-atlas").review.draft.placements.filter((p) => p.room === "front").length);
+  assert.equal(left, 0, "no confirmed devices survive in an unmapped room");
+  await context.close();
+});
+
 test("same-revision events refresh live indexes without disturbing a review", async () => {
   const { page, context } = await open();
   await page.locator('[data-action="layer"][data-layer="occupancy"]').click();
@@ -250,6 +351,14 @@ test("co-located markers open a picker that reaches every device", async () => {
   const cluster = page.locator(".cluster").first();
   await cluster.waitFor();
   const ids = (await cluster.getAttribute("data-cluster")).split(" ");
+  const fit = await cluster.evaluate((g) => {
+    const badge = g.querySelector(".count-bg").getBoundingClientRect();
+    const text = g.querySelector(".cluster-n").getBoundingClientRect();
+    const disc = g.querySelector(".disc:not(.stack)").getBoundingClientRect();
+    return { badge: [badge.left, badge.top, badge.right, badge.bottom], text: [text.left, text.top, text.right, text.bottom], disc: disc.width };
+  });
+  assert.ok(fit.text[0] >= fit.badge[0] - 1 && fit.text[2] <= fit.badge[2] + 1 && fit.text[1] >= fit.badge[1] - 1 && fit.text[3] <= fit.badge[3] + 1, `count ${JSON.stringify(fit.text)} inside badge ${JSON.stringify(fit.badge)}`);
+  assert.ok(fit.disc < 60, `cluster disc stays marker sized (${fit.disc}px)`);
   await cluster.click();
   await page.locator(".picker").waitFor();
   for (const id of ids) assert.equal(await page.locator(`.picker [data-entity="${id}"]`).count() > 0, true, id);

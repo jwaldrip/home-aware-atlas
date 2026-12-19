@@ -175,12 +175,9 @@ export function buildLayout(atlas, story) {
   return { stories, story: current, rooms, walls, openings, objects, links, bounds: { min, max }, clipY, roomById, allRooms };
 }
 
-/** Bounds of one room as {min,max}. */
-export function roomBounds(room) {
-  const min = [Infinity, room.elevation, Infinity], max = [-Infinity, room.elevation + room.height, -Infinity];
-  for (const [x, z] of room.floor) {
-    if (x < min[0]) min[0] = x; if (x > max[0]) max[0] = x;
-    if (z < min[2]) min[2] = z; if (z > max[2]) max[2] = z;
-  }
-  return { min, max };
+/** Floor and ceiling outline vertices of rooms, for framing. */
+export function roomPoints(rooms) {
+  const out = [];
+  for (const r of rooms) for (const [x, z] of r.floor) out.push([x, r.elevation, z], [x, r.elevation + r.height, z]);
+  return out;
 }

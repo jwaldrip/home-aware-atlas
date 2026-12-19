@@ -16,6 +16,7 @@ import {
   putBody,
   validateDraft,
   setMembership,
+  setNorth,
   mergeProposals,
   confirmPlacements,
   placeEntity,
@@ -192,6 +193,7 @@ export class HomeAwareAtlas extends HTMLElement {
   _accept(payload) {
     this._seq = (this._seq || 0) + 1; // anything still in flight is now older than this answer
     this.payload = payload;
+    this._pendingRev = null;
     this.phase = "ready";
     this.error = "";
     const list = stories(payload);
@@ -258,6 +260,8 @@ export class HomeAwareAtlas extends HTMLElement {
   _onChanged(revision) {
     if (this.phase === "denied" || !this.isAdmin) return;
     if (this.payload && Number(revision) === Number(this.payload.revision)) return this._refreshLive();
+    // Until the reload lands, nothing confirmed against the old revision may proceed.
+    this._pendingRev = revision;
     if (this.review) {
       this.review.stale = true;
       this._schedule("all");
@@ -311,9 +315,30 @@ export class HomeAwareAtlas extends HTMLElement {
   _render(what) {
     if (!this.isConnected && !this._renderDetached) return;
     const root = this.shadowRoot;
+    if (!this._view) {
+      // Built once. The file input lives outside the re-rendered view so an
+      // open file chooser survives any repaint (dialog closing, state updates).
+      root.innerHTML = `<style>${STYLES}</style><div data-view></div><input class="visually-hidden" type="file" accept=".haatlas" data-file tabindex="-1" aria-hidden="true">`;
+      this._view = root.querySelector("[data-view]");
+      this._file = root.querySelector("[data-file]");
+      this._file.addEventListener("change", () => {
+        const file = this._file.files?.[0];
+        // A change we did not start (no click recorded) may only create a first
+        // Atlas, never replace one: replacing always goes through the confirmation.
+        const bound = this._importBound || (this.payload && !this.payload.model ? this._bind_() : null);
+        this._file.value = "";
+        this._importBound = null;
+        if (!file || !bound) return;
+        if (!this._stillCurrent(bound)) return this._refuseStale();
+        this._upload(file, bound.rev);
+      });
+      root.addEventListener("click", (e) => this._onClick(e));
+      root.addEventListener("change", (e) => this._onChange(e));
+      root.addEventListener("keydown", (e) => this._onKey(e));
+    }
     if (!this._built || what === "all") {
       this._withFocus(() => {
-        root.innerHTML = `<style>${STYLES}</style>${this._shell()}`;
+        this._view.innerHTML = this._shell();
         this._built = true;
         this._bind();
       });
@@ -335,16 +360,15 @@ export class HomeAwareAtlas extends HTMLElement {
       return card(`<div class="title-row"><h2>${esc(title)}</h2></div><div class="side"><p class="error" role="alert">${esc(this.error)}</p><div class="actions">${btnHtml("reload", "Try again")}</div></div>`);
     }
     const p = this.payload;
-    const file = `<input class="visually-hidden" type="file" accept=".haatlas,application/zip,application/octet-stream" data-file tabindex="-1" aria-hidden="true">`;
     if (!p.model) {
-      return card(`<div class="title-row"><h2>${esc(title)}</h2></div>${this.error ? `<p class="error side" role="alert">${esc(this.error)}</p>` : ""}${emptyState({ busy: this.busy })}${file}${dialog(this.modal)}`);
+      const notice = this.notice ? `<p class="note side" role="status">${esc(this.notice)}</p>` : "";
+      return card(`<div class="title-row"><h2>${esc(title)}</h2></div>${this.error ? `<p class="error side" role="alert">${esc(this.error)}</p>` : ""}${notice}${emptyState({ busy: this.busy })}${dialog(this.modal)}`);
     }
     const meta = `${p.active ? "Guiding" : "View only"} · rev ${esc(p.revision)}`;
     return card(
       `<div class="title-row"><h2>${esc(title)}</h2><span class="meta">${meta}</span></div>` +
         `<div class="toolbar">${this._toolbar()}</div>` +
         `<div class="body"><div class="stage" data-stage></div><div class="side" data-side>${this._sideHtml()}</div></div>` +
-        file +
         dialog(this.modal),
     );
   }
@@ -555,11 +579,7 @@ export class HomeAwareAtlas extends HTMLElement {
   // ------------------------------------------------------------ events
 
   _bind() {
-    const root = this.shadowRoot;
-    root.addEventListener("click", this._onClickBound || (this._onClickBound = (e) => this._onClick(e)));
-    root.addEventListener("change", this._onChangeBound || (this._onChangeBound = (e) => this._onChange(e)));
-    root.addEventListener("keydown", this._onKeyBound || (this._onKeyBound = (e) => this._onKey(e)));
-    const stage = root.querySelector("[data-stage]");
+    const stage = this.shadowRoot.querySelector("[data-stage]");
     if (stage) {
       stage.addEventListener("pointerdown", (e) => this._onPointerDown(e));
       stage.addEventListener("pointermove", (e) => this._onPointerMove(e));
@@ -666,14 +686,14 @@ export class HomeAwareAtlas extends HTMLElement {
           title: "Let Home Aware use this layout?",
           body: "Mapped rooms will consider open connections, light spill into sleeping rooms and confirmed window bearings. No new devices or permissions are added, and manual holds still win.",
           confirm: "Let it guide",
-          run: () => this._setActive(true),
+          run: (bound) => this._setActive(true, bound.rev),
         });
       case "deactivate":
         return this._confirm({
           title: "Stop using the layout?",
           body: "Home Aware goes back to deciding each room on its own. The Atlas stays here to view.",
           confirm: "Stop guiding",
-          run: () => this._setActive(false),
+          run: (bound) => this._setActive(false, bound.rev),
         });
       case "delete":
         return this._confirm({
@@ -681,12 +701,15 @@ export class HomeAwareAtlas extends HTMLElement {
           body: "This removes the measured layout, the photographic scene, device spots and connections from Home Assistant. Your scan files on other devices are not touched.",
           confirm: "Delete",
           danger: true,
-          run: () => this._delete(),
+          run: (bound) => this._delete(bound.rev),
         });
       case "dialog-confirm": {
-        const run = this.modal?.run;
+        const modal = this.modal;
         this._closeModal();
-        return run && run();
+        if (!modal?.run) return;
+        // The confirmation covers the Atlas as it was when the dialog opened, nothing newer.
+        if (!this._stillCurrent(modal.bound)) return this._refuseStale();
+        return modal.run(modal.bound);
       }
       case "dialog-cancel":
         return this._closeModal();
@@ -751,12 +774,7 @@ export class HomeAwareAtlas extends HTMLElement {
 
   _onChange(e) {
     const t = e.target;
-    if (t.matches?.("[data-file]")) {
-      const file = t.files?.[0];
-      t.value = "";
-      if (file) this._upload(file);
-      return;
-    }
+    if (t === this._file) return; // handled by the input's own listener
     const f = t.dataset?.field;
     if (!f || !this.review) return;
     const r = this.review;
@@ -789,7 +807,7 @@ export class HomeAwareAtlas extends HTMLElement {
         this.focus = t.value;
         return this._schedule("all");
       case "north":
-        return this._edit({ ...r.draft, north_deg: Number(t.value) || 0 }, true);
+        return this._edit(setNorth(r.draft, t.value));
       case "north-confirmed":
         return this._edit({ ...r.draft, north_confirmed: t.checked });
       case "active":
@@ -897,8 +915,25 @@ export class HomeAwareAtlas extends HTMLElement {
     }
   }
 
+  /** What a person saw when they started an action: the revision and the access epoch. */
+  _bind_() {
+    return { rev: this.payload?.revision || 0, epoch: this._epoch || 0 };
+  }
+
+  _stillCurrent(bound) {
+    if (!bound) return false;
+    const rev = this.payload?.revision || 0;
+    const pending = this._pendingRev;
+    return bound.epoch === (this._epoch || 0) && bound.rev === rev && (pending === null || pending === undefined || Number(pending) === rev) && this.isAdmin;
+  }
+
+  _refuseStale() {
+    this.notice = "The Atlas changed while that was open, so nothing was changed. Check the current version and try again.";
+    this.load();
+  }
+
   _confirm(modal) {
-    this.modal = modal;
+    this.modal = { ...modal, bound: this._bind_() };
     this._built = false;
     this._schedule("all");
     requestAnimationFrame(() => this.shadowRoot.querySelector('[data-action="dialog-confirm"]')?.focus());
@@ -913,7 +948,13 @@ export class HomeAwareAtlas extends HTMLElement {
   // ------------------------------------------------------------ import / review / save
 
   _import() {
-    const open = () => this.shadowRoot.querySelector("[data-file]")?.click();
+    // The revision the person is replacing is fixed now, at the click. If the
+    // Atlas changes while the chooser is open, the server refuses the upload.
+    const bound = this._bind_();
+    const open = (b = bound) => {
+      this._importBound = b;
+      this._file?.click();
+    };
     if (this.payload?.model) {
       return this._confirm({
         title: "Replace the current Atlas?",
@@ -938,26 +979,30 @@ export class HomeAwareAtlas extends HTMLElement {
           body: "Importing a new scan replaces the layout, scene, device spots and connections, and turns guiding off until you review and save.",
           confirm: "Replace",
           danger: true,
-          run: () => resolve(this._upload(file)),
+          run: (bound) => resolve(this._upload(file, bound.rev)),
         });
       });
     }
-    return this._upload(file);
+    return this._upload(file, this.payload?.revision || 0);
   }
 
-  async _upload(file) {
+  async _upload(file, rev = this.payload?.revision || 0) {
     this.busy = "Importing and checking the scan…";
     this.error = "";
     this._schedule("all");
     const epoch = this._epoch || 0;
     try {
-      const payload = await this.client.importArchive(file, this.payload?.revision || 0);
+      const payload = await this.client.importArchive(file, rev ?? 0);
       if (epoch !== (this._epoch || 0)) return;
       this.busy = "";
       this._accept(payload);
       this._startReview(true);
     } catch (err) {
       this.busy = "";
+      if (err instanceof AtlasError && err.stale) {
+        this.notice = "The Atlas changed while you were choosing the file, so nothing was imported. Check the current version, then import again.";
+        return this.load();
+      }
       this._fail(err);
     }
   }
@@ -1009,6 +1054,10 @@ export class HomeAwareAtlas extends HTMLElement {
       this.error = "That spot is outside every scanned room. Tap inside a room.";
       return this._schedule("all");
     }
+    if (!r.draft.membership[room.id]) {
+      this.error = `${room.name || room.id} is not mapped to an area yet. Map it on the Rooms step first.`;
+      return this._schedule("all");
+    }
     const prior = r.draft.placements.find((p) => p.entity_id === r.placing);
     const elevation = Number(room.elevation) || 0;
     const height = Number(room.height) || 2.4;
@@ -1049,12 +1098,12 @@ export class HomeAwareAtlas extends HTMLElement {
     }
   }
 
-  async _setActive(active) {
+  async _setActive(active, rev = this.payload?.revision) {
     this.busy = active ? "Turning guiding on…" : "Turning guiding off…";
     this._schedule("all");
     const epoch = this._epoch || 0;
     try {
-      const payload = await this.client.save({ ...putBody(draftFrom(this.payload)), active });
+      const payload = await this.client.save({ ...putBody(draftFrom(this.payload)), revision: rev, active });
       if (epoch !== (this._epoch || 0)) return;
       this.busy = "";
       this.notice = active ? "Home Aware now uses this layout." : "Guiding is off. The Atlas is view only.";
@@ -1069,11 +1118,11 @@ export class HomeAwareAtlas extends HTMLElement {
     }
   }
 
-  async _delete() {
+  async _delete(rev = this.payload?.revision) {
     this.busy = "Deleting…";
     this._schedule("all");
     try {
-      await this.client.remove(this.payload.revision);
+      await this.client.remove(rev);
       this.busy = "";
       this.notice = "";
       this.selected = null;

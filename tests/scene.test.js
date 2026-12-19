@@ -2,7 +2,7 @@
 // Run: node --test tests/scene*.test.js
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { frameBox, projectPoint, VIEWS } from '../src/scene/camera.js';
+import { frameBox, framePoints, projectPoint, VIEWS } from '../src/scene/camera.js';
 import { describe, layerOf, litLights, markersFor, roomTints } from '../src/scene/layers.js';
 import { buildLayout, pointInPolygon, polygonCentroid } from '../src/scene/layout.js';
 import { syntheticAtlas, syntheticStates } from './scene-fixtures.js';
@@ -141,6 +141,24 @@ test('framing keeps every box corner inside the view at desktop and phone aspect
       }
     }
   }
+});
+
+test('an L-shaped plan is framed by its outline, centered, and fills more than its bounding box would', () => {
+  const L = [[0, 0], [9, 0], [9, 4], [4, 4], [4, 10], [0, 10]];
+  const pts = L.flatMap(([x, z]) => [[x, 0, z], [x, 2.6, z]]);
+  const aspect = 1280 / 560;
+  const v = VIEWS.photo;
+  const f = framePoints(pts, v, aspect, 1);
+  const m = viewProjection(f.position, f.target, v.fov, aspect);
+  const s = pts.map((p) => projectPoint(p, m, 1280, 560));
+  const xs = s.map((q) => q.x), ys = s.map((q) => q.y);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  assert.ok(x0 >= -0.5 && x1 <= 1280.5 && y0 >= -0.5 && y1 <= 560.5, 'every outline point is in view');
+  // Centered in view-angle space; perspective leaves a few pixels of asymmetry on the slack axis.
+  assert.ok(Math.abs(x0 - (1280 - x1)) < 0.05 * 1280 && Math.abs(y0 - (560 - y1)) < 0.05 * 560, `projected extent is centered: ${[x0, x1, y0, y1].map(Math.round)}`);
+  assert.ok(Math.min(x0, y0, 1280 - x1, 560 - y1) < 1, 'one side touches the frame edge');
+  const box = frameBox({ min: [0, 0, 0], max: [9, 2.6, 10] }, v, aspect, 1);
+  assert.ok(f.distance < box.distance, `outline fit ${f.distance.toFixed(2)} is closer than box fit ${box.distance.toFixed(2)}`);
 });
 
 test('projection returns null behind the camera', () => {

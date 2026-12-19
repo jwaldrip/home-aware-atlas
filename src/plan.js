@@ -188,7 +188,8 @@ export function renderPlan(payload, o) {
         `<circle class="disc" r="${c(r * 1.08)}" stroke-width="${c(px(1.5))}"${proposed ? ` stroke-dasharray="${c(px(3))} ${c(px(2))}"` : ""}/>` +
         `<path class="glyph" d="${GLYPHS[kinds[0]] || GLYPHS.sensor}" transform="translate(${c(-r * 0.25)} 0) scale(${c(s)}) translate(-12 -12)" stroke-width="${c(1.9)}"/>` +
         `<circle class="count-bg" cx="${c(r * 0.95)}" cy="${c(r * 0.85)}" r="${c(r * 0.62)}"/>` +
-        `<text class="count" x="${c(r * 0.95)}" y="${c(r * 0.85)}" font-size="${c(r * 0.85)}" dy="0.35em">${g.items.length}</text>` +
+        // Size set inline: a stylesheet font-size would win over the attribute and is in CSS pixels, not plan metres.
+        `<text class="cluster-n" x="${c(r * 0.95)}" y="${c(r * 0.85)}" style="font-size:${c(r * 0.85)}px" dy="0.35em">${g.items.length > 99 ? "99+" : g.items.length}</text>` +
         `</g>`,
     );
   }

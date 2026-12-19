@@ -107,6 +107,25 @@ test('sorts back to front and leaves out splats behind the camera', () => {
   assert.ok(!order.includes(3) && !order.includes(-0.01));
 });
 
+test('sort leaves out splats outside the frustum, outside the story slab, and thin ones seen from behind', () => {
+  const view = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  // Perspective 90 degrees, aspect 1: clip w = -z, x within [-w, w].
+  const n = 0.05, f = 100;
+  const viewProj = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, (2 * f * n) / (n - f), 0]);
+  const centers = new Float32Array([
+    0, 0, -5, // ahead
+    20, 0, -5, // far right, outside even with margin
+    0, 9, -5, // above the slab
+    0, 0, -6, // thin, facing away (normal -Z points away from the eye at the origin)
+    0, 0, -7, // thin, facing the eye
+  ]);
+  const normals = new Float32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 1]);
+  const out = new Float32Array(5);
+  const visible = sortSplats(centers, 5, view, out, createSortScratch(5), -0.05, { viewProj, clipY: [-1, 3], normals, eye: { x: 0, y: 0, z: 0 } });
+  assert.equal(visible, 2);
+  assert.deepEqual([...out.slice(0, 2)], [4, 0], 'farthest first');
+});
+
 test('sort agrees with a reference sort for a moved camera within bucket precision', () => {
   const s = parseSplat(syntheticSplat(0.5));
   // Camera at (5, 4, 6) looking at the origin.

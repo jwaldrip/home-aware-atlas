@@ -87,6 +87,22 @@ test("layers: each layer reads the room from live states", () => {
   assert.equal(roomLayer({ ...payload, rooms: { ...payload.rooms, den_area: { ...payload.rooms.den_area, occupancy: "binary_sensor.x" } } }, "den", "occupancy", { "binary_sensor.x": { state: "on", attributes: {} } }).label, "Sleeping");
 });
 
+test("layers: VOC alone never reads good; ventilation reasons are authoritative", () => {
+  const room = (measurements) => ({ ...payload, rooms: { ...payload.rooms, living: { ...payload.rooms.living, measurements } } });
+  const voc = { "sensor.voc": { state: "900", attributes: { unit_of_measurement: "ppb" } } };
+  const plain = roomLayer(room({ voc: "sensor.voc" }), "lounge", "air", voc);
+  assert.equal(plain.fill, null, "no colour from an unbanded VOC number");
+  assert.match(plain.label, /VOC 900/);
+  const vent = (reasons, state = "keep_closed") => ({ ...voc, "sensor.vent": { state, attributes: { reasons } } });
+  const flagged = roomLayer(room({ voc: "sensor.voc", ventilation: "sensor.vent" }), "lounge", "air", vent(["voc_high"]));
+  assert.equal(flagged.fill, "rgb(200,82,60)", "voc_high is poor even while keeping windows closed");
+  assert.equal(flagged.label, "VOC high");
+  const co2 = roomLayer(room({ co2: "sensor.lounge_co2", ventilation: "sensor.vent" }), "lounge", "air", { ...states, ...vent(["co2_high"]) });
+  assert.equal(co2.fill, "rgb(200,82,60)", "co2_high overrides a low-looking number");
+  const calm = roomLayer(room({ co2: "sensor.lounge_co2", ventilation: "sensor.vent" }), "lounge", "air", { ...states, ...vent([]) });
+  assert.equal(calm.fill, "rgb(96,160,120)");
+});
+
 test("layers: kinds, layer filtering, entity set, temperature scale in C and F", () => {
   assert.equal(entityKind("light.x"), "light");
   assert.equal(entityKind("binary_sensor.d", { attributes: { device_class: "window" } }), "opening");
@@ -186,7 +202,7 @@ test("plan: co-located markers become one cluster that lists every device, coord
   const crowded = { ...payload, placements: items };
   const svg = renderPlan(crowded, { story: 0, layer: "lights", states, ppm: 50 });
   assert.match(svg, /data-cluster="light\.a light\.b light\.c"/);
-  assert.match(svg, /class="count"[^>]*>3</);
+  assert.match(svg, /class="cluster-n"[^>]*style="font-size:[0-9.]+px"[^>]*>3</, "count sized in plan units, not by a stylesheet");
   assert.match(svg, /data-entity="light\.d"/);
 });
 

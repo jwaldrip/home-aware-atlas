@@ -19,6 +19,7 @@ import {
   addManualLink,
   removeManualLink,
   safeSplatPath,
+  setNorth,
   windowBearing,
   compassWord,
   linkState,
@@ -172,6 +173,27 @@ test("placement: confirm per room or all, move by hand, anchor a blind to its ex
   assert.equal(setAnchor(d, p, "cover.lounge_blind", null).placements.find((x) => x.entity_id === "cover.lounge_blind").anchor, null);
   const bad = { ...d, placements: d.placements.map((x) => ({ ...x, anchor: "nowhere" })) };
   assert.ok(validateDraft(bad, p).some((e) => /unknown nowhere/.test(e)));
+});
+
+test("membership: changing or clearing a room's area drops its placements; save refuses unmapped placements", () => {
+  const p = payload();
+  let d = confirmPlacements(draftFrom(p), null);
+  assert.equal(d.placements.length, 2);
+  assert.equal(setMembership(d, "lounge", "living").placements.length, 2, "the same area keeps them");
+  assert.equal(setMembership(d, "lounge", "kitchen_area").placements.length, 0, "a new area drops confirmed devices of the old one");
+  assert.equal(setMembership(d, "lounge", null).placements.length, 0, "unmapping drops them too");
+  assert.equal(setMembership(d, "den", "den_area").placements.length, 2, "other rooms are untouched");
+  const orphan = { ...d, membership: {} };
+  assert.ok(validateDraft(orphan, p).some((e) => /not mapped to an area/.test(e)));
+});
+
+test("north: any change to the bearing withdraws the confirmation", () => {
+  let d = { ...draftFrom(payload()), north_deg: 10, north_confirmed: true };
+  assert.equal(setNorth(d, 10).north_confirmed, true, "same bearing keeps it");
+  assert.equal(setNorth(d, 370).north_confirmed, true, "370 is 10");
+  d = setNorth(d, 12);
+  assert.deepEqual([d.north_deg, d.north_confirmed], [12, false]);
+  assert.equal(setNorth(d, -90).north_deg, 270);
 });
 
 test("link state: disabled, open passage, unknown door, contact on and off", () => {

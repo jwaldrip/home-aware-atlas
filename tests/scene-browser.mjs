@@ -6,6 +6,7 @@
 //   SCENE_SAMPLE=a.haatlas,b.haatlas node tests/scene-browser.mjs
 //   SCENE_ARTIFACTS=dir                          # where screenshots go (default: a temp dir)
 //   SCENE_CHROMIUM=path/to/chrome-headless-shell # a cached headless shell, when Playwright's own is absent
+//   SCENE_MIN_MODEL_COVERAGE=0.8                 # share of each sample's projected rooms its splats must draw
 //
 // Exits non-zero on the first failed check and prints the evidence it measured.
 import assert from 'node:assert/strict';
@@ -112,6 +113,7 @@ async function mount(p, spec) {
     if (spec.splat === 'stress') splat = fx.stressSplat(400000);
     if (spec.splat === 'sample') splat = await (await fetch(`/sample/${spec.sample}.splat`)).arrayBuffer();
     const t0 = performance.now();
+    window.__atlas = atlas;
     window.__view = mountScene(document.getElementById('host'), spec.mode, {
       atlas, story: 0, states: fx.syntheticStates(), layer: spec.layer ?? 'lights', selected: null, splat,
       onRoom: (id) => window.__events.push(['room', id]),
@@ -128,7 +130,9 @@ const settle = (p, ms = 700) => p.waitForTimeout(ms);
 const project = (p, pt) => p.evaluate((pt) => window.__view.debug.project(pt), pt);
 const hostBox = (p) => p.locator('#host').boundingBox();
 
-// Image metrics computed in the page from a Playwright screenshot.
+// Image metrics computed in the page from a Playwright screenshot. Besides whole-image coverage
+// it measures coverage inside the model's own projected silhouette (floor, ceiling and wall
+// faces of every room on the shown story), so a sparse capture is told apart from framing.
 async function imageStats(p, png, regions = []) {
   return p.evaluate(async ({ b64, regions }) => {
     const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
@@ -137,11 +141,35 @@ async function imageStats(p, png, regions = []) {
     g.drawImage(img, 0, 0);
     const d = g.getImageData(0, 0, img.width, img.height).data;
     const bg = [d[0], d[1], d[2]];
-    let changed = 0;
+    const mask = new OffscreenCanvas(img.width, img.height);
+    const mg = mask.getContext('2d');
+    const k = img.width / document.getElementById('host').clientWidth;
+    const view = window.__view.debug;
+    const canProject = typeof view.project === 'function';
+    const poly = (pts) => {
+      const s = pts.map((pt) => view.project(pt));
+      if (s.some((q) => !q)) return;
+      mg.beginPath();
+      s.forEach((q, i) => (i ? mg.lineTo(q.x * k, q.y * k) : mg.moveTo(q.x * k, q.y * k)));
+      mg.closePath();
+      mg.fill();
+    };
+    mg.fillStyle = '#fff';
+    for (const r of canProject ? window.__atlas?.model?.layout?.rooms ?? [] : []) {
+      if ((Number(r.story) || 0) !== view.story) continue;
+      const lo = r.elevation, hi = r.elevation + r.height;
+      poly(r.floor.map(([x, z]) => [x, lo, z]));
+      poly(r.floor.map(([x, z]) => [x, hi, z]));
+      r.floor.forEach(([x, z], i) => { const [x2, z2] = r.floor[(i + 1) % r.floor.length]; poly([[x, lo, z], [x2, lo, z2], [x2, hi, z2], [x, hi, z]]); });
+    }
+    const m = mg.getImageData(0, 0, img.width, img.height).data;
+    let changed = 0, inMask = 0, coveredInMask = 0;
     const hues = new Set();
     for (let i = 0; i < d.length; i += 4) {
       const diff = Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]);
-      if (diff > 30) { changed++; hues.add(((d[i] >> 5) << 6) | ((d[i + 1] >> 5) << 3) | (d[i + 2] >> 5)); }
+      const content = diff > 30;
+      if (content) { changed++; hues.add(((d[i] >> 5) << 6) | ((d[i + 1] >> 5) << 3) | (d[i + 2] >> 5)); }
+      if (m[i + 3]) { inMask++; if (content) coveredInMask++; }
     }
     const avg = (x, y, r) => {
       const s = [0, 0, 0]; let n = 0;
@@ -150,7 +178,14 @@ async function imageStats(p, png, regions = []) {
       }
       return s.map((v) => Math.round(v / Math.max(1, n)));
     };
-    return { width: img.width, height: img.height, coverage: changed / (img.width * img.height), colorBins: hues.size, regions: regions.map(([x, y, r]) => avg(Math.round(x), Math.round(y), r)) };
+    return {
+      width: img.width, height: img.height,
+      coverage: changed / (img.width * img.height),
+      modelFill: inMask / (img.width * img.height),
+      modelCoverage: inMask ? coveredInMask / inMask : 0,
+      colorBins: hues.size,
+      regions: regions.map(([x, y, r]) => avg(Math.round(x), Math.round(y), r)),
+    };
   }, { b64: png.toString('base64'), regions });
 }
 
@@ -160,7 +195,7 @@ async function shot(p, name, regions) {
   writeFileSync(path.join(out, `${name}.png`), png);
   const scale = (await p.evaluate(() => devicePixelRatio));
   const st = await imageStats(p, png, (regions ?? []).map(([x, y, r]) => [x * scale, y * scale, r * scale]));
-  log(`  ${name}.png ${st.width}x${st.height} coverage ${(st.coverage * 100).toFixed(1)}% colorBins ${st.colorBins}`);
+  log(`  ${name}.png ${st.width}x${st.height} coverage ${(st.coverage * 100).toFixed(1)}%, model silhouette ${(st.modelFill * 100).toFixed(1)}% of view and ${(st.modelCoverage * 100).toFixed(1)}% drawn, colorBins ${st.colorBins}`);
   return st;
 }
 
@@ -190,7 +225,7 @@ async function markersInside(p) {
   const living = await project(p, [-2, 0, -0.3]);
   const kitchen = await project(p, [2.9, 0, 1.2]);
   const before = await shot(p, 'dollhouse-desktop', [[living.x, living.y, 12]]);
-  assert.ok(before.coverage > 0.2, 'model fills the view');
+  assert.ok(before.modelCoverage > 0.9 && before.modelFill > 0.2, 'model is drawn and fills the view');
   let m = await markersInside(p);
   log(`  markers total ${m.total} shown ${m.shown} inside ${m.inside}`, m.tones);
   assert.equal(m.total, 3); assert.equal(m.inside, 3);
@@ -294,7 +329,7 @@ async function markersInside(p) {
   await settle(p);
   const st = await shot(p, 'dollhouse-phone');
   assert.equal(st.width, 390 * 3);
-  assert.ok(st.coverage > 0.2);
+  assert.ok(st.modelCoverage > 0.9 && st.modelFill > 0.2);
   const m = await markersInside(p);
   log(`  markers shown ${m.shown} inside ${m.inside}`);
   assert.equal(m.inside, m.total);
@@ -326,7 +361,7 @@ async function markersInside(p) {
   const sofa = await project(p, [-2.6, 0.75, 1.35]);
   const st = await shot(p, 'photo-synthetic-desktop', [[sofa.x, sofa.y, 6]]);
   log(`  sofa region rgb ${st.regions[0]}`);
-  assert.ok(st.coverage > 0.15 && st.colorBins > 20);
+  assert.ok(st.modelCoverage > 0.8 && st.colorBins > 20, 'splats cover the projected rooms');
   const sorts0 = d.sorts;
   const box = await hostBox(p);
   await p.mouse.move(box.x + 640, box.y + 260);
@@ -359,6 +394,7 @@ async function markersInside(p) {
 }
 
 // --- Photo, CLI sample ---------------------------------------------------------------------
+const minModelCoverage = Number(process.env.SCENE_MIN_MODEL_COVERAGE ?? 0.8);
 for (const [index, sample] of samples.entries()) {
   if (!sample.splat) continue;
   for (const [label, opts, h] of [['desktop', DESKTOP, 560], ['phone', PHONE, 480]]) {
@@ -373,7 +409,9 @@ for (const [index, sample] of samples.entries()) {
     assert.equal(d.splats, r.bytes / 32);
     const st = await shot(p, `photo-${sample.name}-${label}`);
     log(`  first screenshot ${Date.now() - t0} ms after mount started`);
-    assert.ok(st.coverage > 0.2 && st.colorBins > 20);
+    // A complete capture draws over most of its own projected rooms from the framed view;
+    // SCENE_MIN_MODEL_COVERAGE lowers the bar for captures known to have holes.
+    assert.ok(st.modelCoverage >= minModelCoverage && st.colorBins > 20, `${sample.name} draws ${(st.modelCoverage * 100).toFixed(1)}% of its projected rooms`);
     // Animated move without input in the loop: frames the renderer manages per second.
     const pace = await p.evaluate(async () => {
       const v = window.__view;
@@ -395,7 +433,7 @@ for (const [index, sample] of samples.entries()) {
     const moving = await debug(p);
     await p.mouse.up();
     log(`  dragging: ${moving.frames - f0} frames in ${Date.now() - m0} ms, frame ${moving.frameMs.toFixed(0)} ms, render scale ${moving.scale.toFixed(2)}`);
-    await settle(p, 1200);
+    await p.waitForFunction(() => window.__view.debug.scale === 1, null, { timeout: 15000 });
     const still = await debug(p);
     log(`  settled: render scale ${still.scale.toFixed(2)}, sorts ${still.sorts}, drawn ${still.drawnSplats}`);
     assert.equal(still.scale, 1, 'a still view is redrawn at full resolution');
@@ -477,7 +515,7 @@ for (const [index, sample] of samples.entries()) {
   for (let i = 1; i <= 30; i++) await p.mouse.move(box.x + 700 - i * 8, box.y + 260);
   const moving = await debug(p);
   await p.mouse.up();
-  await settle(p, 1500);
+  await p.waitForFunction(() => window.__view.debug.scale === 1, null, { timeout: 30000 });
   const d = await debug(p);
   log(`  splats ${d.splats} drawn ${d.drawnSplats} mount ${r.mountMs.toFixed(0)} ms, sort ${d.sortMs.toFixed(1)} ms`);
   log(`  dragging: ${moving.frames - f0} frames in ${Date.now() - m0} ms, frame ${moving.frameMs.toFixed(0)} ms, render scale ${moving.scale.toFixed(2)}; settled scale ${d.scale.toFixed(2)}`);
