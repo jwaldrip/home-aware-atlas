@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.haatlas
+*.hascan/
+*.hascan.zip
+*.splat
+*.depth
+*.conf
+*.ply
+*.usdz
+.DS_Store
+test-results/
