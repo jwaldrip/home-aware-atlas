@@ -63,6 +63,10 @@ jobs:
           name: atlas-resource
           path: dist
       - uses: jwaldrip/stoop@v0
+        with:
+          shared-passes: ${{ github.event.sender.type == 'User' && github.actor == github.event.sender.login && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository)) && 'managed' || '' }}
+        env:
+          STOOP_SECRET_KEY: ${{ github.event.sender.type == 'User' && github.actor == github.event.sender.login && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository)) && secrets.STOOP_SECRET_KEY || '' }}
       - if: github.event_name == 'schedule'
         run: echo 'STOOP_FULL=1' >> "$GITHUB_ENV"
       - name: Exercise views in isolated headless Chromium
@@ -85,6 +89,10 @@ jobs:
       - run: npm ci --ignore-scripts --no-fund --no-audit
       - run: npx --no-install playwright install --with-deps chromium --only-shell
       - uses: jwaldrip/stoop@v0
+        with:
+          shared-passes: ${{ github.event.sender.type == 'User' && github.actor == github.event.sender.login && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository)) && 'managed' || '' }}
+        env:
+          STOOP_SECRET_KEY: ${{ github.event.sender.type == 'User' && github.actor == github.event.sender.login && github.triggering_actor == github.event.sender.login && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.type == 'User' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.repo.full_name == github.repository)) && secrets.STOOP_SECRET_KEY || '' }}
       - if: github.event_name == 'schedule'
         run: echo 'STOOP_FULL=1' >> "$GITHUB_ENV"
       - name: Exercise the dollhouse and Gaussian renderer in WebGL
